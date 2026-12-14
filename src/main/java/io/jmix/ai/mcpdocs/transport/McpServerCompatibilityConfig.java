@@ -1,7 +1,5 @@
 package io.jmix.ai.mcpdocs.transport;
 
-import io.jmix.ai.mcpdocs.SettingChecks;
-
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -49,10 +47,9 @@ public class McpServerCompatibilityConfig {
      * after which every new client gets 503. Sessions with no client request (keep-alive ping replies
      * included) for this long are closed; clients then get 404 and re-initialize.
      * <p>
-     * When the Streamable HTTP transport is built, so only with that protocol, startup also fails on a keep-alive
-     * interval under a millisecond, which the SDK passes to {@code Flux.interval} unchecked (a zero period would make
-     * the keep-alive scheduler spin), and on an idle timeout not longer than the keep-alive interval: sessions of
-     * clients that are idle but still connected would be closed between two pings.
+     * When the Streamable HTTP transport is built, so only with that protocol, startup fails if the idle timeout is not
+     * longer than the keep-alive interval: sessions of clients that are idle but still connected would be closed
+     * between two pings.
      */
     @Bean
     public McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> sessionIdleTimeoutCustomizer(
@@ -67,12 +64,7 @@ public class McpServerCompatibilityConfig {
     }
 
     private static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
-        SettingChecks.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
-        if (keepAlive == null) {
-            return;
-        }
-        SettingChecks.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
-        if (sessionIdleTimeout.compareTo(keepAlive) <= 0) {
+        if (keepAlive != null && sessionIdleTimeout.compareTo(keepAlive) <= 0) {
             throw new IllegalArgumentException("mcp.server.streamable-http.session-idle-timeout (" + sessionIdleTimeout
                     + ") must be longer than spring.ai.mcp.server.streamable-http.keep-alive-interval (" + keepAlive + ")");
         }

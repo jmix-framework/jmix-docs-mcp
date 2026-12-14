@@ -5,20 +5,18 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-import static io.jmix.ai.mcpdocs.SettingChecks.requirePositive;
-
 /**
  * Request limits, token budgets and query limits ({@code rate-limit.*}). The defaults are the production values; tests
- * override them in {@code application-test.properties}. Every value must be positive, which is checked at startup.
+ * override them in {@code application-test.properties}.
  */
 @Component
 @ConfigurationProperties(prefix = "rate-limit")
 public class RateLimitProperties {
 
     /** Requests per client IP: 300 an hour, all of which may come in one burst. */
-    private final RequestRate ip = new RequestRate("rate-limit.ip", 300, Duration.ofHours(1));
+    private final RequestRate ip = new RequestRate(300, Duration.ofHours(1));
     /** Requests of all clients together: 800 a minute. */
-    private final RequestRate global = new RequestRate("rate-limit.global", 800, Duration.ofMinutes(1));
+    private final RequestRate global = new RequestRate(800, Duration.ofMinutes(1));
     private final Tokens tokens = new Tokens();
     private final Input input = new Input();
     private final Cache cache = new Cache();
@@ -45,12 +43,10 @@ public class RateLimitProperties {
 
     /** Up to {@code capacity} requests; all of them come back at once every {@code refill-duration}. */
     public static class RequestRate {
-        private final String prefix;
         private int capacity;
         private Duration refillDuration;
 
-        private RequestRate(String prefix, int capacity, Duration refillDuration) {
-            this.prefix = prefix;
+        private RequestRate(int capacity, Duration refillDuration) {
             this.capacity = capacity;
             this.refillDuration = refillDuration;
         }
@@ -60,7 +56,7 @@ public class RateLimitProperties {
         }
 
         public void setCapacity(int capacity) {
-            this.capacity = requirePositive(capacity, prefix + ".capacity");
+            this.capacity = capacity;
         }
 
         public Duration getRefillDuration() {
@@ -68,19 +64,17 @@ public class RateLimitProperties {
         }
 
         public void setRefillDuration(Duration refillDuration) {
-            this.refillDuration = requirePositive(refillDuration, prefix + ".refill-duration");
+            this.refillDuration = refillDuration;
         }
     }
 
     /** Estimated query tokens per minute, hour and day; each window refills gradually over its length. */
     public static class TokenWindows {
-        private final String prefix;
         private int perMinute;
         private int perHour;
         private int perDay;
 
-        private TokenWindows(String prefix, int perMinute, int perHour, int perDay) {
-            this.prefix = prefix;
+        private TokenWindows(int perMinute, int perHour, int perDay) {
             this.perMinute = perMinute;
             this.perHour = perHour;
             this.perDay = perDay;
@@ -91,7 +85,7 @@ public class RateLimitProperties {
         }
 
         public void setPerMinute(int perMinute) {
-            this.perMinute = requirePositive(perMinute, prefix + ".per-minute");
+            this.perMinute = perMinute;
         }
 
         public int getPerHour() {
@@ -99,7 +93,7 @@ public class RateLimitProperties {
         }
 
         public void setPerHour(int perHour) {
-            this.perHour = requirePositive(perHour, prefix + ".per-hour");
+            this.perHour = perHour;
         }
 
         public int getPerDay() {
@@ -107,14 +101,14 @@ public class RateLimitProperties {
         }
 
         public void setPerDay(int perDay) {
-            this.perDay = requirePositive(perDay, prefix + ".per-day");
+            this.perDay = perDay;
         }
     }
 
     /** Token budgets per client IP and of all clients together. */
     public static class Tokens {
-        private final TokenWindows ip = new TokenWindows("rate-limit.tokens.ip", 20_000, 100_000, 500_000);
-        private final TokenWindows global = new TokenWindows("rate-limit.tokens.global", 40_000, 400_000, 4_000_000);
+        private final TokenWindows ip = new TokenWindows(20_000, 100_000, 500_000);
+        private final TokenWindows global = new TokenWindows(40_000, 400_000, 4_000_000);
 
         public TokenWindows getIp() {
             return ip;
@@ -135,7 +129,7 @@ public class RateLimitProperties {
         }
 
         public void setMaxQueryLength(int maxQueryLength) {
-            this.maxQueryLength = requirePositive(maxQueryLength, "rate-limit.input.max-query-length");
+            this.maxQueryLength = maxQueryLength;
         }
 
         public int getMaxEstimatedInputTokens() {
@@ -143,8 +137,7 @@ public class RateLimitProperties {
         }
 
         public void setMaxEstimatedInputTokens(int maxEstimatedInputTokens) {
-            this.maxEstimatedInputTokens = requirePositive(maxEstimatedInputTokens,
-                    "rate-limit.input.max-estimated-input-tokens");
+            this.maxEstimatedInputTokens = maxEstimatedInputTokens;
         }
     }
 
@@ -161,7 +154,7 @@ public class RateLimitProperties {
         }
 
         public void setMaxSize(int maxSize) {
-            this.maxSize = requirePositive(maxSize, "rate-limit.cache.max-size");
+            this.maxSize = maxSize;
         }
 
         public Duration getExpireDuration() {
@@ -169,7 +162,7 @@ public class RateLimitProperties {
         }
 
         public void setExpireDuration(Duration expireDuration) {
-            this.expireDuration = requirePositive(expireDuration, "rate-limit.cache.expire-duration");
+            this.expireDuration = expireDuration;
         }
     }
 }

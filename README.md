@@ -157,8 +157,6 @@ The application's own settings, with their defaults. Any of them can be set as a
 | `mcp.watchdog.enabled` / `initial-delay` / `interval` / `timeout` / `failure-threshold` / `overload-grace` | true / 60s / 30s / 10s / 3 / 10m | Self-healing, see below |
 | `jmix.ai.backend.connect-timeout` / `read-timeout` | 10s / 60s | Calls to the AI backend |
 
-Every value is checked at startup: a zero, a negative value or a timeout under a millisecond stops the server with the name of the setting.
-
 ### Limits
 The limits are set in `application.properties`, `docker-compose.yml` and the settings above:
 - the Tomcat connection limit and thread pool;

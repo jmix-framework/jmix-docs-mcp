@@ -18,10 +18,6 @@ public class DocsBackendConfig {
      */
     @Bean
     public RestClient jmixAiRestClient(DocsBackendProperties backend, ObservationRegistry observationRegistry) {
-        // a setter check would miss a URL that is not set at all
-        if (backend.getUrl() == null || backend.getUrl().isBlank()) {
-            throw new IllegalStateException("jmix.ai.backend.url must be set");
-        }
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(backend.getConnectTimeout());
         requestFactory.setReadTimeout(backend.getReadTimeout());

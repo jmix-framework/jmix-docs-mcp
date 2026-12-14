@@ -23,19 +23,6 @@ class TransportSettingsTest {
     }
 
     @Test
-    void keepAliveIntervalAndIdleTimeoutMustBeAtLeastAMillisecond() {
-        assertThatThrownBy(() -> start("spring.ai.mcp.server.streamable-http.keep-alive-interval=0s"))
-                .rootCause()
-                .hasMessage("spring.ai.mcp.server.streamable-http.keep-alive-interval must be at least 1ms, but was PT0S");
-        assertThatThrownBy(() -> start("mcp.server.streamable-http.session-idle-timeout=0s"))
-                .rootCause()
-                .hasMessage("mcp.server.streamable-http.session-idle-timeout must be at least 1ms, but was PT0S");
-        assertThatThrownBy(() -> start("mcp.server.sse-compat.keep-alive-interval=0s"))
-                .rootCause()
-                .hasMessage("mcp.server.sse-compat.keep-alive-interval must be at least 1ms, but was PT0S");
-    }
-
-    @Test
     void otherProtocolsIgnoreTheStreamableSettings() {
         // no Streamable HTTP transport is built, so its idle timeout is not checked against the keep-alive
         try (ConfigurableApplicationContext context = start("spring.ai.mcp.server.protocol=STATELESS",
