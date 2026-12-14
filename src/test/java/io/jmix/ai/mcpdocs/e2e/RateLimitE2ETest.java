@@ -1,6 +1,8 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.RateLimitService;
+import io.jmix.ai.mcpdocs.admission.LimitRejection;
+import io.jmix.ai.mcpdocs.util.OtherClients;
+import io.jmix.ai.mcpdocs.admission.RequestLimits;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
 import org.junit.jupiter.api.Test;
@@ -13,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * E2E tests for request-based rate limiting.
- * Tests request rate limiting (McpRequestValidator, RateLimitService) with real HTTP requests.
+ * Tests request rate limiting (SearchAdmission, RequestLimits) with real HTTP requests.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -21,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RateLimitE2ETest extends BaseE2ETest {
 
     @Autowired
-    private RateLimitService rateLimitService;
+    private RequestLimits requestLimits;
 
     @Test
     void testRequestsWithinLimitAreAccepted() throws Exception {
@@ -48,10 +50,8 @@ class RateLimitE2ETest extends BaseE2ETest {
 
     @Test
     void testGlobalRateLimitIsEnforced() throws Exception {
-        // Exhaust global limit (100 requests per minute from test profile)
-        for (int i = 0; i < 100; i++) {
-            rateLimitService.tryConsumeGlobal();
-        }
+        // Other clients use up the global limit (100 requests per minute in the test profile)
+        OtherClients.spendSharedRequests(requestLimits, 100);
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
@@ -64,16 +64,17 @@ class RateLimitE2ETest extends BaseE2ETest {
 
     @Test
     void testEachRequestUsesOneRequestToken() throws Exception {
+        assertThat(SequentialMcpCaller.of(newTestClient()).iterate(1).withQuery(i -> "Test").call().allSucceeded())
+                .isTrue();
+
+        // 3 requests per client: after one, exactly two more pass
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "Test")
+                .iterate(3)
+                .withQuery(i -> "Test " + i)
                 .call();
 
-        assertThat(result.allSucceeded()).isTrue();
-
-        // After first request, should have 2 remaining (3 total, 1 consumed)
-        long remaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        assertThat(remaining).isEqualTo(2);
+        assertThat(result.successfulCalls()).isEqualTo(2);
+        assertThat(result.hitRateLimit()).isTrue();
     }
 
     @Test
@@ -84,9 +85,8 @@ class RateLimitE2ETest extends BaseE2ETest {
                 .withQuery(i -> "Initial " + i)
                 .call();
 
-        // Verify limit is hit
-        long remaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        assertThat(remaining).isZero();
+        // The client's limit is used up
+        assertThat(requestLimits.tryConsume("127.0.0.1")).map(LimitRejection::perClient).contains(true);
 
         // Wait for refill (5 seconds from test profile)
         Thread.sleep(6000);

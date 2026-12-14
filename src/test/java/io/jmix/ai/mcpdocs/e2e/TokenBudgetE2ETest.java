@@ -1,6 +1,8 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.TokenBudgetService;
+import io.jmix.ai.mcpdocs.util.OtherClients;
+import io.jmix.ai.mcpdocs.admission.TokenBudgets;
+import io.jmix.ai.mcpdocs.admission.TokenQuota;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
 import org.junit.jupiter.api.Test;
@@ -14,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * E2E tests for token-based budget limiting.
- * Tests complete flow: HTTP → JmixDocsTool → McpRequestValidator → TokenBudgetService
+ * Tests complete flow: HTTP → JmixDocsTool → SearchAdmission → TokenBudgets
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -26,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Autowired
-    private TokenBudgetService tokenBudgetService;
+    private TokenBudgets tokenBudgets;
 
     @Test
     void testValidQueryPassesTokenValidation() throws Exception {
@@ -66,14 +68,14 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Test
     void testTokenBudgetIsConsumedPerRequest() throws Exception {
-        TokenBudgetService.TokenQuota initialQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota initialQuota = tokenBudgets.remainingShared();
 
         SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> "Jmix DataGrid")
                 .call();
 
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
 
         assertThat(afterQuota.perMinute()).isLessThan(initialQuota.perMinute());
         assertThat(afterQuota.perHour()).isLessThan(initialQuota.perHour());
@@ -82,39 +84,42 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Test
     void testExhaustingGlobalTokenBudgetBlocksRequests() throws Exception {
-        // 100 of the 500 global tokens left; the query needs 101
-        assertThat(tokenBudgetService.tryConsumeGlobal(400)).isTrue();
+        // Other clients leave 100 of the 500 global tokens; the query needs 400. The minute window refills about
+        // 8 tokens a second, so the gap holds however long connecting takes
+        OtherClients.spendSharedTokens(tokenBudgets, 400);
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "a".repeat(404))
+                .withQuery(i -> "a".repeat(1_600))
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute())
-                .as("a rejected query charges no IP budget").isEqualTo(500);
+        assertThat(tokenBudgets.remainingForClient("127.0.0.1").perMinute())
+                .as("a query the global budget refuses leaves the client's budget alone").isEqualTo(500);
     }
 
     @Test
     void testExhaustingPerIpTokenBudgetBlocksRequests() throws Exception {
-        // 100 of this client's 500 tokens left; the query needs 101
-        assertThat(tokenBudgetService.tryConsumeForIp("127.0.0.1", 400)).isTrue();
+        // 100 of this client's 500 tokens left (and of the global ones); the query needs 400
+        assertThat(tokenBudgets.tryConsume("127.0.0.1", 400)).isEmpty();
+        long globalBefore = tokenBudgets.remainingShared().perMinute();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "a".repeat(404))
+                .withQuery(i -> "a".repeat(1_600))
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(tokenBudgetService.getGlobalRemainingTokens().perMinute())
-                .as("a rejected query charges no global budget").isEqualTo(500);
+        assertThat(result.firstErrorMessage()).isEqualTo("Token budget exceeded");
+        // refused by the client's own budget, so nothing reached the global one (which only refilled meanwhile)
+        assertThat(tokenBudgets.remainingShared().perMinute()).isGreaterThanOrEqualTo(globalBefore);
     }
 
     @Test
     void testMultipleSmallQueriesConsumeTokensProgressively() throws Exception {
-        TokenBudgetService.TokenQuota initialQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota initialQuota = tokenBudgets.remainingShared();
 
         // Use only 3 queries to stay within rate limit (3 requests per 5 seconds)
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -123,7 +128,7 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
         assertThat(result.allSucceeded()).isTrue();
 
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
         long consumed = initialQuota.perMinute() - afterQuota.perMinute();
         assertThat(consumed).isBetween(2L, 10L);
     }
@@ -131,8 +136,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
     @Test
     void testGlobalAndIpBudgetsWorkTogetherE2E() throws Exception {
         // Test that both global and per-IP budgets are tracked
-        long initialGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        long initialIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        long initialGlobal = tokenBudgets.remainingShared().perMinute();
+        long initialIp = tokenBudgets.remainingForClient("127.0.0.1").perMinute();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
@@ -142,8 +147,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
         assertThat(result.allSucceeded()).isTrue();
 
         // Verify both budgets were checked and consumed
-        long afterGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        long afterIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        long afterGlobal = tokenBudgets.remainingShared().perMinute();
+        long afterIp = tokenBudgets.remainingForClient("127.0.0.1").perMinute();
 
         assertThat(afterGlobal).isLessThan(initialGlobal);
         assertThat(afterIp).isLessThan(initialIp);
@@ -153,7 +158,7 @@ class TokenBudgetE2ETest extends BaseE2ETest {
     void testRapidRequestsHitPerMinuteLimit() throws Exception {
         // Test that we can make 3 requests within rate limit, and they consume tokens
         // Each request ~50 tokens, 3 requests = ~150 tokens consumed
-        TokenBudgetService.TokenQuota initialQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota initialQuota = tokenBudgets.remainingShared();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(3)
@@ -163,7 +168,7 @@ class TokenBudgetE2ETest extends BaseE2ETest {
         assertThat(result.allSucceeded()).isTrue();
 
         // Verify tokens were consumed
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
         long consumed = initialQuota.perMinute() - afterQuota.perMinute();
         assertThat(consumed).isBetween(120L, 180L);  // ~150 tokens consumed
     }
@@ -207,7 +212,7 @@ class TokenBudgetE2ETest extends BaseE2ETest {
     void testTokenConsumptionDoesNotCountProtocolMessages() throws Exception {
         // Note: With greedy refill, tokens refill during connection setup (~1s)
         // So we can't test exact token consumption, only that the tool call consumes tokens
-        TokenBudgetService.TokenQuota initialQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota initialQuota = tokenBudgets.remainingShared();
 
         // Single tool call (not counting initialize/notifications)
         SequentialMcpCaller.of(newTestClient())
@@ -215,7 +220,7 @@ class TokenBudgetE2ETest extends BaseE2ETest {
                 .withQuery(i -> "Test")
                 .call();
 
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
 
         // Verify tokens were consumed (accounting for refill during connection)
         // The query "Test" should consume at least 1 token

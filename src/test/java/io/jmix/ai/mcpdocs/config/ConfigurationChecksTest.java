@@ -1,5 +1,6 @@
 package io.jmix.ai.mcpdocs.config;
 
+import io.jmix.ai.mcpdocs.admission.RateLimitProperties;
 import io.jmix.ai.mcpdocs.watchdog.WatchdogProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;

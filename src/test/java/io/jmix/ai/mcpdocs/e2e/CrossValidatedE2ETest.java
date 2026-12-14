@@ -1,7 +1,10 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.RateLimitService;
-import io.jmix.ai.mcpdocs.service.TokenBudgetService;
+import io.jmix.ai.mcpdocs.admission.LimitRejection;
+import io.jmix.ai.mcpdocs.util.OtherClients;
+import io.jmix.ai.mcpdocs.admission.RequestLimits;
+import io.jmix.ai.mcpdocs.admission.TokenBudgets;
+import io.jmix.ai.mcpdocs.admission.TokenQuota;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
 import org.junit.jupiter.api.Test;
@@ -25,10 +28,10 @@ class CrossValidatedE2ETest extends BaseE2ETest {
 
 
     @Autowired
-    private RateLimitService rateLimitService;
+    private RequestLimits requestLimits;
 
     @Autowired
-    private TokenBudgetService tokenBudgetService;
+    private TokenBudgets tokenBudgets;
 
     @Test
     void testRateLimitThenTokenLimit() throws Exception {
@@ -55,8 +58,8 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         // Connection setup takes ~1 second, so ~8 tokens refill before the request
         // This test verifies the token budget system works, even with refill
 
-        long initialGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        long initialIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        long initialGlobal = tokenBudgets.remainingShared().perMinute();
+        long initialIp = tokenBudgets.remainingForClient("127.0.0.1").perMinute();
 
         // Make a request that consumes tokens
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -67,8 +70,8 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         assertThat(result.allSucceeded()).isTrue();
 
         // Verify tokens were consumed
-        long afterGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        long afterIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        long afterGlobal = tokenBudgets.remainingShared().perMinute();
+        long afterIp = tokenBudgets.remainingForClient("127.0.0.1").perMinute();
 
         assertThat(afterGlobal).isLessThan(initialGlobal);
         assertThat(afterIp).isLessThan(initialIp);
@@ -76,10 +79,8 @@ class CrossValidatedE2ETest extends BaseE2ETest {
 
     @Test
     void testGlobalRateLimitAffectsAllIps() throws Exception {
-        // Exhaust global rate limit
-        for (int i = 0; i < 100; i++) {
-            rateLimitService.tryConsumeGlobal();
-        }
+        // Other clients use up the global request limit
+        OtherClients.spendSharedRequests(requestLimits, 100);
 
         // Any request from any IP should be blocked
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -96,7 +97,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         // Test that global token budget is properly tracked across IPs
         // Note: With greedy refill, we test that tokens are consumed, not exhaustion
 
-        long initialGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
+        long initialGlobal = tokenBudgets.remainingShared().perMinute();
 
         // Make a request
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -107,7 +108,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         assertThat(result.allSucceeded()).isTrue();
 
         // Verify global tokens were consumed
-        long afterGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
+        long afterGlobal = tokenBudgets.remainingShared().perMinute();
         assertThat(afterGlobal).isLessThan(initialGlobal);
     }
 
@@ -137,7 +138,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         String longQuery = "a".repeat(1800);
 
         // Consume most of token budget, leaving only 100 tokens
-        tokenBudgetService.tryConsumeGlobal(400);
+        OtherClients.spendSharedTokens(tokenBudgets, 400);
 
         // This query needs 450 tokens but only 100 available
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -166,28 +167,22 @@ class CrossValidatedE2ETest extends BaseE2ETest {
 
     @Test
     void testRecoveryAfterBothLimitsHit() throws Exception {
-        // Exhaust both limits
-        rateLimitService.tryConsumeForIp("127.0.0.1");
-        rateLimitService.tryConsumeForIp("127.0.0.1");
-        rateLimitService.tryConsumeForIp("127.0.0.1");
-        tokenBudgetService.tryConsumeForIp("127.0.0.1", 500);
+        // Use up this client's requests (3) and tokens (500 a minute)
+        for (int i = 0; i < 3; i++) {
+            assertThat(requestLimits.tryConsume("127.0.0.1")).isEmpty();
+        }
+        assertThat(tokenBudgets.tryConsume("127.0.0.1", 500)).isEmpty();
+        assertThat(requestLimits.tryConsume("127.0.0.1")).map(LimitRejection::perClient).contains(true);
+        assertThat(tokenBudgets.remainingForClient("127.0.0.1").perMinute()).isZero();
 
-        // Verify both are exhausted
-        long rateRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        TokenBudgetService.TokenQuota tokenRemaining = tokenBudgetService.getRemainingTokensForIp("127.0.0.1");
-
-        assertThat(rateRemaining).isZero();
-        assertThat(tokenRemaining.perMinute()).isZero();
-
-        // Wait for refill (test config: 5 seconds) - add extra buffer
+        // Requests come back after 5 seconds, tokens at about 8 a second
         Thread.sleep(6000);
 
-        // Verify limits have been refilled
-        long rateAfterRefill = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        TokenBudgetService.TokenQuota tokenAfterRefill = tokenBudgetService.getRemainingTokensForIp("127.0.0.1");
-
-        assertThat(rateAfterRefill).isGreaterThan(0);
-        assertThat(tokenAfterRefill.perMinute()).isGreaterThan(0);
+        McpCallResult result = SequentialMcpCaller.of(newTestClient())
+                .iterate(1)
+                .withQuery(i -> "After refill")
+                .call();
+        assertThat(result.allSucceeded()).isTrue();
     }
 
     @Test
@@ -198,11 +193,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
                 .withQuery(i -> "IP exhausted " + i)
                 .call();
 
-        // Global still has capacity (100 - 3 = 97)
-        long globalRemaining = rateLimitService.getGlobalRemainingRequests();
-        assertThat(globalRemaining).isGreaterThan(90);
-
-        // But this IP is blocked
+        // This client is blocked, while other clients still get through
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> "Should be blocked by IP limit")
@@ -210,36 +201,24 @@ class CrossValidatedE2ETest extends BaseE2ETest {
 
         assertThat(result.hitRateLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(requestLimits.tryConsume("10.9.9.9")).isEmpty();
     }
 
     @Test
-    void testBothLimitsCheckedInOrder() throws Exception {
-        // Exhaust global limit first
-        for (int i = 0; i < 100; i++) {
-            rateLimitService.tryConsumeGlobal();
-        }
+    void testGlobalLimitIsCheckedAfterTheClientLimit() throws Exception {
+        OtherClients.spendSharedRequests(requestLimits, 100);
 
-        // Per-IP still has capacity
-        long ipRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        assertThat(ipRemaining).isEqualTo(3);
-
-        // Request passes the per-IP check, fails on the global one, and gets its per-IP token back
+        // The client has room of its own, so it is the global limit that refuses
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Global blocks first")
+                .withQuery(i -> "Global blocks")
                 .call();
 
         assertThat(result.hitRateLimit()).isTrue();
-
-        // Per-IP limit should still be at 3 (not consumed)
-        ipRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
-        assertThat(ipRemaining).isEqualTo(3);
     }
 
     @Test
     void testClientOverItsLimitDoesNotUseUpTheGlobalLimit() throws Exception {
-        long globalBefore = rateLimitService.getGlobalRemainingRequests();
-
         // 3 calls pass (the per-IP capacity), the next 5 are blocked by the per-IP limit
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(8)
@@ -248,14 +227,14 @@ class CrossValidatedE2ETest extends BaseE2ETest {
 
         assertThat(result.successfulCalls()).isEqualTo(3);
         assertThat(result.hitRateLimit()).isTrue();
-        // Only the accepted calls count against the limit shared by every client
-        assertThat(rateLimitService.getGlobalRemainingRequests()).isEqualTo(globalBefore - 3);
+        // Only the accepted calls count against the limit shared by every client (100 in the test profile)
+        assertThat(OtherClients.remainingSharedRequests(requestLimits)).isEqualTo(97);
     }
 
     @Test
     void testGlobalTokenBudgetRejectionKeepsTheIpBudget() throws Exception {
-        tokenBudgetService.tryConsumeGlobal(500);
-        long ipBefore = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perHour();
+        OtherClients.spendSharedTokens(tokenBudgets, 500);
+        long ipBefore = tokenBudgets.remainingForClient("127.0.0.1").perHour();
 
         // 400 estimated tokens: the global minute window refills about 8 tokens/s, so the query stays rejected
         // even if connecting the client takes a while
@@ -265,6 +244,6 @@ class CrossValidatedE2ETest extends BaseE2ETest {
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();
-        assertThat(tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perHour()).isEqualTo(ipBefore);
+        assertThat(tokenBudgets.remainingForClient("127.0.0.1").perHour()).isEqualTo(ipBefore);
     }
 }

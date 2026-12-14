@@ -14,14 +14,14 @@ sequenceDiagram
     participant U as User
     participant A as Agent / LLM
     participant Tool as MCP Server (JmixDocsTool)
-    participant Admission as McpRequestValidator
+    participant Admission as SearchAdmission
     participant Client as DocsBackendClient
     participant Backend as Jmix AI Backend (/api/v2/search)
     participant VS as Vector Store + Reranker
 
     U->>A: "How to configure Jmix security?"
     A->>Tool: callTool("search-jmix-docs", queryText [, jmixVersion, maxResults, tokens])
-    Tool->>Admission: admit(queryText): rate limits, input checks, token budgets
+    Tool->>Admission: admit(clientIp, queryText): rate limits, input checks, token budgets
     Admission-->>Tool: admitted (or the rejection text, returned as an error result)
     Tool->>Client: search(queryText, options)
     Client->>Backend: POST /api/v2/search {query, jmix_version?, max_results?, tokens?}
@@ -130,7 +130,7 @@ Streamable HTTP is the default per MCP spec 2025-03-26. SSE is kept for legacy c
 
 ## Rate Limiting & Validation
 
-Multi-layer protection via `McpRequestValidator`:
+Multi-layer protection via `SearchAdmission`:
 - **Per-IP rate limiting** — 300 req/hour (Bucket4j)
 - **Global rate limiting** — 800 req/min (DDoS protection)
 - **Token budgets** — per-IP and global limits across minute/hour/day windows
