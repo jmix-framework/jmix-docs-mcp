@@ -222,6 +222,16 @@ From the moment the server stops answering to the restart takes about 1.5 to 3 m
 
 **What it cannot handle.** A JVM so wedged that its own threads stop running cannot restart itself. Catching that needs a probe from outside, for example through nginx (#20).
 
+## Reverse proxy (nginx)
+
+The MCP endpoints use SSE. A proxy in front of the server must:
+- not buffer, cache or compress responses;
+- use read timeouts above the 30s keep-alive interval and above the longest tool call;
+- set `X-Forwarded-For` to the client address it sees, instead of appending to the value the client sent;
+- not expose the management port, or the application port, directly.
+
+[`deploy/nginx/docs-mcp.jmix.io.conf`](deploy/nginx/docs-mcp.jmix.io.conf) is an example nginx configuration.
+
 ## Incident runbook
 
 When the server stops answering (504 from nginx, failing health checks), the watchdog restarts it within a few minutes and logs a thread dump first (see "Self-healing"). Collect this either way. If the server is still hung, do it **before restarting**. After a watchdog restart, it shows why the server hung.
@@ -233,7 +243,7 @@ When the server stops answering (504 from nginx, failing health checks), the wat
 C=jmix-mcp-docs
 OUT=/var/tmp/mcp-docs-incident-$(date +%Y%m%d-%H%M%S); mkdir -p $OUT
 docker inspect -f 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}} Restarts={{.RestartCount}}' $C > $OUT/state.txt
-docker events --since 2h --until "$(date +%s)" --filter container=$C > $OUT/events.txt  # oom / die / restart events
+docker events --since 24h --until "$(date +%s)" --filter container=$C > $OUT/events.txt  # oom / die / restart; Docker keeps only the last ~256 events
 sudo dmesg -T | grep -iE 'oom|killed process' > $OUT/kernel-oom.txt
 PID=$(docker inspect -f '{{.State.Pid}}' $C)
 if [ "$PID" -gt 0 ]; then
@@ -249,7 +259,7 @@ fi
 docker logs --since 2h $C > $OUT/app.log 2>&1
 ```
 
-Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the container was still running. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
+Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the container was still running. After an automatic restart, `ExitCode` in `state.txt` belongs to the new, running container and is 0. The exit code of the run that ended is in the `die` events in `events.txt`. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
 
 | What the files show | Limit hit |
 |---------------------|-----------|
@@ -257,14 +267,14 @@ Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the cont
 | `open-fds.txt` is close to "Max open files" in `limits.txt`; `app.log` has "Socket accept failed" / "Too many open files" | file descriptors |
 | About 200 `http-nio-8080-exec` threads wait for the backend (`NioSocketImpl.timedRead` under `RestClient`); `listen.txt` Recv-Q near 0 | request threads: the backend is slow or hung |
 | `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
-| `ExitCode=3` and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
-| `ExitCode=2` and `app.log` has "Watchdog: 3 consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
+| `events.txt` has `die` with `exitCode=3`, and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
+| `events.txt` has `die` with `exitCode=2`, and `app.log` has "Watchdog: N consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
 | `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
-The nginx error log helps too.
-- `upstream timed out ... while connecting` means the server is not accepting connections (connection limit or file descriptors).
-- `... while reading response header` means it accepted the connection but did not answer (request threads).
-- Caveat: if nginx reaches the app through the published port on `127.0.0.1`, Docker's userland proxy accepts the connection first. Then a full accept queue also shows as `reading response header`.
+The nginx error log helps too, but only together with the files above:
+- `connect() failed (111: Connection refused)` means the app is down or restarting.
+- `upstream timed out ... while connecting` means the app's accept queue overflowed: the connection limit was hit, or file descriptors ran out.
+- `upstream timed out ... while reading response header` means the connection was accepted but not answered in 120s. That happens when request threads are all busy. It also happens at the connection limit while the accept queue still has room, and whenever nginx goes through Docker's userland proxy, which accepts every connection itself. So it alone does not tell which limit was hit.
 
 ## Notes
 
