@@ -8,6 +8,12 @@
          Exports only when management.opentelemetry.logging.export.otlp.endpoint is set; see OpenTelemetryAppenderInitializer. -->
     <appender name="OpenTelemetry" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
 
+    <!-- The exporter's own errors go to the console only: through the OpenTelemetry appender they would feed
+         the export that is failing -->
+    <logger name="io.opentelemetry" additivity="false">
+        <appender-ref ref="CONSOLE"/>
+    </logger>
+
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="OpenTelemetry"/>

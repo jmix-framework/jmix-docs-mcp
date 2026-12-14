@@ -14,7 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -27,7 +29,7 @@ import static org.mockito.Mockito.verify;
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
         "mcp.watchdog.enabled=true",
-        "mcp.watchdog.initial-delay=0s",
+        "mcp.watchdog.initial-delay=500ms",
         "mcp.watchdog.interval=200ms",
         "mcp.watchdog.timeout=1s",
         "mcp.watchdog.failure-threshold=2",
@@ -42,7 +44,7 @@ class SelfProbeWatchdogE2ETest extends BaseE2ETest {
     void restartsServerThatStopsAcceptingConnections() throws Exception {
         // Healthy: several probes pass
         Thread.sleep(1_500);
-        verify(terminator, never()).terminate(anyInt());
+        verify(terminator, never()).terminate(anyInt(), any());
 
         // Fill Tomcat's connection limit with SSE streams, as the leaked streams did in #12
         List<Socket> streams = new ArrayList<>();
@@ -54,7 +56,7 @@ class SelfProbeWatchdogE2ETest extends BaseE2ETest {
                 streams.add(socket);
             }
 
-            verify(terminator, timeout(10_000)).terminate(SelfProbeWatchdog.EXIT_CODE);
+            verify(terminator, timeout(10_000)).terminate(eq(SelfProbeWatchdog.EXIT_CODE), any());
         } finally {
             for (Socket stream : streams) {
                 stream.close();

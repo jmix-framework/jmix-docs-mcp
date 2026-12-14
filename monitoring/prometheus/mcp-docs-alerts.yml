@@ -24,11 +24,14 @@ groups:
 
       - alert: McpDocsWatchdogProbeFailing
         expr: mcp_watchdog_consecutive_failures{application="mcp-docs"} > 0
+        for: 30s
         labels:
           severity: warning
         annotations:
           summary: "jmix-mcp-docs does not answer its own health probe"
-          description: "{{ $value }} consecutive failed probes; the watchdog restarts the server at 3."
+          description: >-
+            {{ $value }} consecutive failed probes of port 8080. The watchdog restarts the server at 3, or after
+            10 minutes if every request thread is busy (a slow backend).
 
       - alert: McpDocsConnectionsNearLimit
         expr: >-
@@ -65,11 +68,14 @@ groups:
           summary: "jmix-mcp-docs heap is over 90% full"
           description: "Each open SSE stream holds about 110 KB of heap. A full heap ends the JVM with exit code 3."
 
-      # Needs node_exporter with --collector.tcpstat on the Docker host. Counts CLOSE-WAIT sockets of the whole host.
-      # - alert: HostCloseWaitSockets
-      #   expr: node_tcp_connection_states{state="close_wait"} > 500
-      #   for: 10m
-      #   labels:
-      #     severity: warning
-      #   annotations:
-      #     summary: "Many CLOSE-WAIT sockets on the Docker host (the #12 leak pattern)"
+      - alert: McpDocsCloseWaitSockets
+        expr: mcp_tcp_close_wait_connections{application="mcp-docs"} > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs keeps {{ $value }} sockets in CLOSE-WAIT"
+          description: >-
+            The #12 leak pattern: clients are gone but the server has not closed their connections. Keep-alive
+            should release them within a minute. Counted in the container's own network namespace, which a
+            host-level node_exporter does not see.

@@ -166,7 +166,7 @@ Set up the same way as in [jmix-ai-backend](https://github.com/jmix-framework/jm
 | What | Where |
 |------|-------|
 | Metrics | `http://jmix-mcp-docs:8090/actuator/prometheus`, on the management port. Docker does not publish it, so it is reachable only inside `jmix-ai-network`. |
-| Liveness / readiness | `/livez` and `/readyz` on the main port 8080. The Docker health check and the watchdog use them. |
+| Liveness / readiness | `/livez` and `/readyz` on the main port 8080. The Docker health check and the watchdog use them. `/actuator/health` still answers on 8080 too, for monitors set up earlier. |
 | Logs | OTLP to `http://otel-collector:4318/v1/logs` (`OTEL_LOGS_ENDPOINT` in `docker-compose.yml`), and on to Loki, labelled with the service name `mcp-docs` |
 
 Prometheus scrape config:
@@ -188,7 +188,8 @@ The key metrics, all tagged `application="mcp-docs"`:
 | `tomcat_connections_current_connections` / `tomcat_connections_config_max_connections` | open connections (every open SSE stream is one) against the limit |
 | `tomcat_threads_busy_threads` / `tomcat_threads_config_max_threads` | request threads in use (tool calls) against the limit |
 | `jvm_memory_used_bytes{area="heap"}` | heap; each open SSE stream holds about 110 KB |
-| `mcp_watchdog_consecutive_failures` | failed self-probes in a row; the watchdog restarts the server at 3 |
+| `mcp_tcp_close_wait_connections` | sockets of port 8080 in CLOSE-WAIT: the #12 leak. It is read from the container's own `/proc/net/tcp`, which a host-level node_exporter does not see |
+| `mcp_watchdog_consecutive_failures` | failed self-probes in a row |
 | `process_start_time_seconds` | changes on every restart |
 
 [`monitoring/prometheus/mcp-docs-alerts.yml`](monitoring/prometheus/mcp-docs-alerts.yml) holds the alerting rules:
@@ -198,7 +199,9 @@ The key metrics, all tagged `application="mcp-docs"`:
 - connections are near the limit;
 - request threads are almost all busy;
 - the heap is almost full;
-- optionally, CLOSE-WAIT sockets on the host (needs `node_exporter --collector.tcpstat`).
+- CLOSE-WAIT sockets are piling up.
+
+The rules only notify someone once Prometheus loads them (`rule_files`) and has an Alertmanager configured. Both are set up in the deployment configuration, not here.
 
 Alerts on nginx 5xx/504 belong with the nginx configuration (#20).
 
@@ -206,11 +209,18 @@ Alerts on nginx 5xx/504 belong with the nginx configuration (#20).
 
 Docker's health check only marks a container `unhealthy`, and `restart: unless-stopped` reacts only to the process exiting. So the application watches itself:
 
-1. Every 30s (`mcp.watchdog.interval`) it opens a **new** connection to `/livez` on port 8080. A probe that waits longer than 10s (`mcp.watchdog.timeout`) or gets no 200 fails. The probe goes through the same accept queue, connection limit and request threads as clients, so it fails in each #12-like case: the connection limit is reached, file descriptors run out, or every thread is busy.
-2. After 3 failures in a row (`mcp.watchdog.failure-threshold`), it logs the reason and a full thread dump, then exits with **code 2**. The thread dump is the evidence that a restart would otherwise lose. Before exiting it shuts down gracefully, which can take up to 30s while open SSE streams are closed; if shutdown hangs, the process is halted after 60s.
-3. `restart: unless-stopped` starts the container again. Clients reconnect and re-initialize their sessions.
+1. **Probe.** Every 30s (`mcp.watchdog.interval`) it opens a **new** connection to `/livez` on port 8080. A probe fails if it waits longer than 10s (`mcp.watchdog.timeout`) or gets no 200. The probe goes through the same accept queue, connection limit and request threads as clients, so every #12-like failure makes it fail.
+2. **Decide.** After 3 failures in a row (`mcp.watchdog.failure-threshold`), it looks at Tomcat:
+   - **Connections at the limit, or request threads free.** This is #12, file descriptors, or a wedged connector. It restarts.
+   - **Every request thread busy, connections below the limit.** This is almost always tool calls waiting for a slow or hung AI backend. A restart would not fix that: it would only drop every session, and clients would fill the threads again, every few minutes. So it only logs, and restarts only if this lasts 10 minutes (`mcp.watchdog.busy-threads-grace`), well past the backend timeouts. The `McpDocsThreadsBusy` alert covers this case.
+3. **Exit.** Before exiting it logs the reason, the Tomcat load, and a jstack-style thread dump with lock owners, split into parts of at most 64 KB. The dump keeps the evidence that a restart would lose. Then it exits with **code 2**:
+   - it shuts down gracefully, which can take up to 30s while open SSE streams are closed;
+   - a halt timer, created at startup and armed before the diagnostics, ends the process after 60s if the logging or the shutdown hangs.
+4. **Restart.** `restart: unless-stopped` starts the container again. Clients reconnect and re-initialize their sessions.
 
 From the moment the server stops answering to the restart takes about 1.5 to 3 minutes. The watchdog starts probing 60s after startup (`mcp.watchdog.initial-delay`), and `mcp.watchdog.enabled=false` turns it off.
+
+**What it cannot handle.** A JVM so wedged that its own threads stop running cannot restart itself. Catching that needs a probe from outside, for example through nginx (#20).
 
 ## Incident runbook
 
