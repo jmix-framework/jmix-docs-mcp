@@ -49,7 +49,9 @@ class MonitoringE2ETest extends BaseE2ETest {
                 // the configured limits of the main connector (application.properties)
                 .containsPattern("tomcat_connections_config_max_connections\\{application=\"mcp-docs\",name=\"http-nio-[^\"]+\"} 3000.0")
                 .containsPattern("tomcat_threads_config_max_threads\\{application=\"mcp-docs\",name=\"http-nio-[^\"]+\"} 200.0")
-                .contains("mcp_tcp_close_wait_connections{application=\"mcp-docs\"}");
+                .contains("mcp_tcp_close_wait_connections{application=\"mcp-docs\"}")
+                // every refusal reason is exported from the start, at zero
+                .contains("mcp_tool_refusals_total{application=\"mcp-docs\",reason=\"global_request_limit\"} 0.0");
     }
 
     private HttpResponse<String> get(int targetPort, String path) throws Exception {
