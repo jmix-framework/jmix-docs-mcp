@@ -143,6 +143,9 @@ Multi-layer protection via `McpRequestValidator`:
 
 ## Operations
 
+### Configuration
+`docker-compose.yml` requires `JMIX_AI_BACKEND_URL`: the Jmix AI Backend address as seen from inside the container.
+
 ### Limits
 The limits are set in `application.properties` and `docker-compose.yml`:
 - the Tomcat connection limit and thread pool;
