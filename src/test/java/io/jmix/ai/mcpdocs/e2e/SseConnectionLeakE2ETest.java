@@ -10,6 +10,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,16 +31,23 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Regression test for the CLOSE-WAIT leak of #12: SSE streams whose clients are gone must not keep their
  * connections open.
  * <p>
- * MCP transports open SSE streams with no async timeout, so the server notices a dead client only when it writes
- * to the stream. Without keep-alive nothing is written, and the connection stays open in CLOSE-WAIT forever.
- * Tomcat counts it until {@code maxConnections} is reached and new clients are refused. This test counts
- * Tomcat's connections directly, so it needs no OS tools such as {@code lsof} or {@code ss}.
+ * MCP transports open SSE streams with no async timeout, and Tomcat does not read from a connection while its
+ * async request is in progress. So the server notices a dead client only when it writes to the stream. Without
+ * keep-alive nothing is written, and the connection stays open in CLOSE-WAIT forever. Tomcat counts it until
+ * {@code maxConnections} is reached and new clients are refused. This test counts Tomcat's connections directly,
+ * so it needs no OS tools such as {@code lsof} or {@code ss}.
+ * <p>
+ * Every stream must be a live SSE stream (200, {@code text/event-stream}, a keep-alive ping received) before its
+ * client goes away. A response that had already ended would be released by Tomcat reading the client's close,
+ * and the test would pass without keep-alive. Clients are not covered when they vanish without closing
+ * (half-open connections) or stay connected but stop reading.
+ * <p>
+ * The production keep-alive intervals are checked by {@code KeepAliveConfigurationTest}.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 @ActiveProfiles("test")
 @TestPropertySource(properties = {
-        "rate-limit.ip.capacity=20",
         "spring.ai.mcp.server.streamable-http.keep-alive-interval=1s",
         "mcp.server.sse-compat.keep-alive-interval=1s"
 })
@@ -54,26 +63,39 @@ class SseConnectionLeakE2ETest extends BaseE2ETest {
     void connectionsOfAbortedSseClientsAreReleased() throws Exception {
         long baseline = connectionCount();
 
-        List<Socket> clients = new ArrayList<>();
-        for (int i = 0; i < STREAMS_PER_KIND; i++) {
-            // Legacy SSE stream
-            clients.add(openStream("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"));
+        List<SseClient> clients = new ArrayList<>();
+        try {
+            for (int i = 0; i < STREAMS_PER_KIND; i++) {
+                // Legacy SSE stream
+                clients.add(new SseClient("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"));
+                // Streamable HTTP listening stream
+                clients.add(new SseClient(listeningStreamRequest(initializeSession(), null)));
+                // Listening stream reconnected by a TypeScript client with Last-Event-ID (#16)
+                clients.add(new SseClient(listeningStreamRequest(initializeSession(), streamEventId())));
+            }
 
-            // Streamable HTTP listening stream
-            clients.add(openStream(listeningStreamRequest(initializeSession(), null)));
+            // A reconnect on the same session replaces the listening stream; the server must end the old one (#16)
+            String sessionId = initializeSession();
+            SseClient replaced = new SseClient(listeningStreamRequest(sessionId, null));
+            clients.add(replaced);
+            replaced.awaitLiveStream();
+            SseClient successor = new SseClient(listeningStreamRequest(sessionId, streamEventId()));
+            clients.add(successor);
+            successor.awaitLiveStream();
+            replaced.awaitResponseEnd();
 
-            // Streamable HTTP listening stream reconnected by a TypeScript client (#16)
-            clients.add(openStream(listeningStreamRequest(initializeSession(),
-                    UUID.randomUUID() + "_" + UUID.randomUUID())));
+            for (SseClient client : clients) {
+                client.awaitLiveStream();
+            }
+            assertThat(connectionCount()).isGreaterThanOrEqualTo(baseline + clients.size());
+        } finally {
+            // Clients go away without the server noticing, like a killed process or a dropped proxy connection
+            for (SseClient client : clients) {
+                client.close();
+            }
         }
-        assertThat(connectionCount()).isGreaterThanOrEqualTo(baseline + clients.size());
 
-        // Clients go away without the server noticing, like a killed process or a dropped proxy connection
-        for (Socket client : clients) {
-            client.close();
-        }
-
-        // Keep-alive writes to every stream each second; the second write after the peer is gone fails
+        // Keep-alive writes to every stream each second, and a failed write releases the connection
         assertThat(awaitConnectionCount(baseline, Duration.ofSeconds(15)))
                 .as("Tomcat connections left open after all SSE clients were aborted")
                 .isLessThanOrEqualTo(baseline);
@@ -116,34 +138,77 @@ class SseConnectionLeakE2ETest extends BaseE2ETest {
                 + "\r\n" + (lastEventId != null ? "Last-Event-ID: " + lastEventId + "\r\n" : "") + "\r\n";
     }
 
-    /**
-     * Sends the request and waits for the response headers. A listening stream sends its headers with its first
-     * write, the first keep-alive ping; without keep-alive they never come, and the stream is open after the wait.
-     */
-    private Socket openStream(String request) throws IOException {
-        Socket socket = new Socket("localhost", port);
-        socket.setSoTimeout(3_000);
-        socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
-        try {
-            assertThat(readHeaders(socket.getInputStream())).startsWith("HTTP/1.1 200");
-        } catch (SocketTimeoutException e) {
-            // no write to the stream yet
-        }
-        return socket;
+    /** An event id of the form the server uses on listening streams. */
+    private static String streamEventId() {
+        return UUID.randomUUID() + "_" + UUID.randomUUID();
     }
 
-    private static String readHeaders(InputStream in) throws IOException {
-        ByteArrayOutputStream headers = new ByteArrayOutputStream();
-        int matched = 0;
-        byte[] end = {'\r', '\n', '\r', '\n'};
-        while (matched < end.length) {
-            int b = in.read();
-            if (b < 0) {
-                throw new IOException("Connection closed before the response headers ended: " + headers);
-            }
-            headers.write(b);
-            matched = b == end[matched] ? matched + 1 : (b == '\r' ? 1 : 0);
+    /** A raw HTTP/1.1 client, so that the test controls exactly when and how the connection is closed. */
+    private final class SseClient implements AutoCloseable {
+
+        private final Socket socket;
+        private final InputStream in;
+        private final String requestLine;
+        private boolean live;
+
+        SseClient(String request) throws IOException {
+            requestLine = request.lines().findFirst().orElseThrow();
+            socket = new Socket("localhost", port);
+            socket.setSoTimeout(5_000);
+            in = new BufferedInputStream(socket.getInputStream());
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
         }
-        return headers.toString(StandardCharsets.US_ASCII);
+
+        /**
+         * Waits for an SSE response and a keep-alive ping on it: the stream is open and written to. A listening
+         * stream sends its headers with its first write, so without keep-alive this already fails.
+         */
+        void awaitLiveStream() throws IOException {
+            if (live) {
+                return;
+            }
+            try {
+                String headers = readUntil("\r\n\r\n").toLowerCase(Locale.ROOT);
+                assertThat(headers).as(requestLine)
+                        .startsWith("http/1.1 200").contains("content-type: text/event-stream");
+                readUntil("\"ping\"");
+            } catch (SocketTimeoutException e) {
+                throw new AssertionError("No keep-alive ping within 5s on " + requestLine
+                        + ": a stream that is never written to leaks its connection when the client goes away", e);
+            }
+            live = true;
+        }
+
+        /** Waits until the server has ended the response (chunked terminator or closed connection). */
+        void awaitResponseEnd() throws IOException {
+            readUntil("\r\n0\r\n\r\n");
+        }
+
+        private String readUntil(String marker) throws IOException {
+            ByteArrayOutputStream read = new ByteArrayOutputStream();
+            while (!read.toString(StandardCharsets.UTF_8).endsWith(marker)) {
+                int b = in.read();
+                if (b < 0) {
+                    if (marker.startsWith("\r\n0")) {
+                        return read.toString(StandardCharsets.UTF_8);
+                    }
+                    throw new IOException("Connection closed before " + marker + ": " + read);
+                }
+                read.write(b);
+            }
+            return read.toString(StandardCharsets.UTF_8);
+        }
+
+        /** Closes with FIN, as a killed process or nginx does, by draining unread data first (else RST). */
+        @Override
+        public void close() throws IOException {
+            try {
+                while (in.available() > 0) {
+                    in.skip(in.available());
+                }
+            } finally {
+                socket.close();
+            }
+        }
     }
 }
