@@ -10,10 +10,10 @@ services:
     networks:
       - jmix-ai-network
     environment:
-      # URL to Jmix AI Backend (AiAssistant)
-      # Change this to your AI Backend service name if in same docker network
-      JMIX_AI_BACKEND_URL: ${JMIX_AI_BACKEND_URL:-http://localhost:8081}
- 
+      # Jmix AI Backend, as reachable from inside this container (e.g. its service name on the Docker network).
+      # Required: inside the container localhost is the container itself, so there is no usable default.
+      JMIX_AI_BACKEND_URL: ${JMIX_AI_BACKEND_URL:?set JMIX_AI_BACKEND_URL to the Jmix AI Backend URL reachable from the container}
+
       # Java options (optional). ExitOnOutOfMemoryError lets the restart policy recover the container.
       # G1 is set explicitly: below 1792 MB of container memory the JVM would otherwise pick SerialGC.
       JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError}
