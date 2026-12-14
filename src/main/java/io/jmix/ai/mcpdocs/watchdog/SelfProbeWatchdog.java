@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
- * Restarts a server that has stopped answering (#12, #18).
+ * Restarts a server that has stopped answering.
  * <p>
  * Docker's health check only marks such a container unhealthy, and {@code restart: unless-stopped} reacts only to
  * the process exiting. So the application probes itself: it opens a new connection to {@code /livez} on the main
@@ -34,10 +34,10 @@ import java.util.function.Supplier;
  * every time, because a reused one would not notice that Tomcat stopped accepting connections.
  * <p>
  * After {@code failure-threshold} consecutive failures it logs the reason and a thread dump, as evidence for the
- * incident, and exits with {@link #EXIT_CODE}; the container restart policy then starts it again. One case waits
- * longer: when every request thread is busy and connections are below the limit, the threads are most likely
- * waiting for a slow backend. A restart would not fix that, only drop every session, and clients would fill the
- * threads again. So it exits only if that lasts {@code busy-threads-grace}.
+ * incident, and exits with {@link #EXIT_CODE}; the container restart policy then starts it again. An overloaded
+ * server waits longer (see {@link ServerLoad#overloaded()}): every request thread busy, or the connection limit
+ * reached by clients that are still connected. A restart would not fix that, only drop every session, and clients
+ * would bring the same load back. So it exits only if that lasts {@code overload-grace}.
  */
 public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializedEvent>, DisposableBean {
 
@@ -76,9 +76,9 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
         int port = event.getWebServer().getPort();
         Supplier<ServerLoad> load = ServerLoad.readerFor(event.getWebServer());
         logger.info("Watchdog: probing http://localhost:{}{} every {} (timeout {}), restart after {} consecutive "
-                        + "failures, or after {} if every request thread is busy",
+                        + "failures, or after {} if the server is overloaded",
                 port, PROBE_PATH, properties.getInterval(), properties.getTimeout(), properties.getFailureThreshold(),
-                properties.getBusyThreadsGrace());
+                properties.getOverloadGrace());
         executor.scheduleWithFixedDelay(() -> check(port, load), properties.getInitialDelay().toMillis(),
                 properties.getInterval().toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -109,17 +109,18 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
             if (failures < properties.getFailureThreshold()) {
                 return;
             }
-            if (load != null && load.threadsFull() && !load.connectionsFull()
-                    && failingFor.compareTo(properties.getBusyThreadsGrace()) < 0) {
-                logger.warn("Watchdog: every request thread is busy, most likely waiting for a slow backend. "
-                        + "A restart would not help; restarting only if this lasts {} (failing for {})",
-                        properties.getBusyThreadsGrace(), failingFor.withNanos(0));
+            if (load != null && load.overloaded() && failingFor.compareTo(properties.getOverloadGrace()) < 0) {
+                logger.warn("Watchdog: the server is overloaded ({}), not broken: {}. A restart would not help; "
+                                + "restarting only if this lasts {} (failing for {})", load,
+                        load.threadsFull() ? "every request thread is busy, most likely waiting for a slow backend"
+                                : "the connection limit is reached by clients that are still connected",
+                        properties.getOverloadGrace(), failingFor.withNanos(0));
                 return;
             }
             terminating = true;
             String reason = failures + " consecutive probe failures over " + failingFor.withNanos(0)
                     + ", last: " + failure + " (" + load + ")";
-            terminator.terminate(EXIT_CODE, () -> logDiagnostics(reason));
+            terminator.terminate(() -> logDiagnostics(reason));
         } catch (Throwable t) {
             try {
                 logger.error("Watchdog: check failed", t);

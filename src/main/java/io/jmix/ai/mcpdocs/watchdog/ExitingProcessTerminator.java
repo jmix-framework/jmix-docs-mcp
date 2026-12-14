@@ -7,9 +7,9 @@ import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 
 /**
- * Closes the application context (graceful shutdown) and exits. A halt timer bounds the whole sequence: if the
- * diagnostics or the shutdown hang, for example on request threads that never return or on a blocked log output,
- * the process is halted with the same exit code after {@code haltAfter}.
+ * Closes the application context (graceful shutdown) and exits with {@link SelfProbeWatchdog#EXIT_CODE}. A halt
+ * timer bounds the whole sequence: if the diagnostics or the shutdown hang, for example on request threads that
+ * never return, the process is halted with the same exit code after {@code haltAfter}.
  * <p>
  * The halt thread is created at startup and only armed on termination, so a JVM that can no longer create
  * threads still has it.
@@ -18,7 +18,6 @@ class ExitingProcessTerminator implements ProcessTerminator {
 
     private final ConfigurableApplicationContext context;
     private final CountDownLatch armed = new CountDownLatch(1);
-    private volatile int haltExitCode = 1;
 
     ExitingProcessTerminator(ConfigurableApplicationContext context, Duration haltAfter) {
         this.context = context;
@@ -29,15 +28,15 @@ class ExitingProcessTerminator implements ProcessTerminator {
             } catch (InterruptedException e) {
                 return;
             }
-            Runtime.getRuntime().halt(haltExitCode);
+            Runtime.getRuntime().halt(SelfProbeWatchdog.EXIT_CODE);
         }, "mcp-watchdog-halt");
         halt.setDaemon(true);
         halt.start();
     }
 
     @Override
-    public void terminate(int exitCode, Runnable diagnostics) {
-        haltExitCode = exitCode;
+    public void terminate(Runnable diagnostics) {
+        int exitCode = SelfProbeWatchdog.EXIT_CODE;
         armed.countDown();
         try {
             diagnostics.run();

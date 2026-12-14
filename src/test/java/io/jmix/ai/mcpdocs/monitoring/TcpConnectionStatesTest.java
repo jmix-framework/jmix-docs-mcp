@@ -1,0 +1,27 @@
+package io.jmix.ai.mcpdocs.monitoring;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class TcpConnectionStatesTest {
+
+    @Test
+    void countsCloseWaitSocketsOfThePort() {
+        List<String> table = List.of(
+                "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+                // 0.0.0.0:8080 LISTEN
+                "   0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 1 1",
+                // 172.18.0.5:8080 <- proxy, CLOSE-WAIT
+                "   1: 050012AC:1F90 020012AC:D4C2 08 00000000:00000000 00:00000000 00000000  1001        0 2 1",
+                "   2: 050012AC:1F90 020012AC:D4C4 08 00000000:00000000 00:00000000 00000000  1001        0 3 1",
+                // ESTABLISHED on 8080
+                "   3: 050012AC:1F90 020012AC:D4C6 01 00000000:00000000 00:00000000 00000000  1001        0 4 1",
+                // CLOSE-WAIT of an outgoing connection to the backend (local port 41000)
+                "   4: 050012AC:A028 030012AC:1F91 08 00000000:00000000 00:00000000 00000000  1001        0 5 1");
+
+        assertThat(TcpConnectionStates.countCloseWait(table, 8080)).isEqualTo(2);
+    }
+}

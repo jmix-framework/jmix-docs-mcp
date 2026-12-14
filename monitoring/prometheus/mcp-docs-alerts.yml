@@ -59,7 +59,7 @@ groups:
           summary: "jmix-mcp-docs does not answer its own health probe"
           description: >-
             {{ $value }} consecutive failed probes of port 8080. The watchdog restarts the server at 3, or after
-            10 minutes if every request thread is busy (a slow backend).
+            10 minutes if the server is overloaded (every thread busy, or the connection limit reached by live clients).
 
       - alert: McpDocsConnectionsNearLimit
         expr: >-

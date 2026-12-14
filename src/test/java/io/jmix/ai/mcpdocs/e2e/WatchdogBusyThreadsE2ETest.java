@@ -3,7 +3,6 @@ package io.jmix.ai.mcpdocs.e2e;
 import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
 import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
 import io.jmix.ai.mcpdocs.watchdog.ProcessTerminator;
-import io.jmix.ai.mcpdocs.watchdog.SelfProbeWatchdog;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
@@ -17,9 +16,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -41,7 +38,7 @@ import static org.mockito.Mockito.when;
         "mcp.watchdog.interval=200ms",
         "mcp.watchdog.timeout=500ms",
         "mcp.watchdog.failure-threshold=2",
-        "mcp.watchdog.busy-threads-grace=3s"
+        "mcp.watchdog.overload-grace=3s"
 })
 class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
 
@@ -75,10 +72,10 @@ class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
         try {
             // Probes fail from about 0.7s on; past the threshold, but within the 3s grace
             Thread.sleep(2_000);
-            verify(terminator, never()).terminate(anyInt(), any());
+            verify(terminator, never()).terminate(any());
 
             // The threads stay busy past the grace: now it restarts
-            verify(terminator, timeout(6_000)).terminate(eq(SelfProbeWatchdog.EXIT_CODE), any());
+            verify(terminator, timeout(6_000)).terminate(any());
         } finally {
             CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).join();
             clients.forEach(McpTestClient::close);

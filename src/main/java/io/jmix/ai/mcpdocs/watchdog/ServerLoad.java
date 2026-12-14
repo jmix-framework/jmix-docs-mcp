@@ -1,5 +1,6 @@
 package io.jmix.ai.mcpdocs.watchdog;
 
+import io.jmix.ai.mcpdocs.monitoring.TcpConnectionStates;
 import org.apache.coyote.AbstractProtocol;
 import org.apache.tomcat.util.threads.ThreadPoolExecutor;
 import org.springframework.boot.tomcat.TomcatWebServer;
@@ -8,12 +9,14 @@ import org.springframework.boot.web.server.WebServer;
 import java.util.function.Supplier;
 
 /**
- * Connections and request threads of the main Tomcat connector at one moment, so that the watchdog can tell
- * why a probe failed.
+ * Connections and request threads of the main Tomcat connector at one moment, so that the watchdog can tell why a
+ * probe failed: a broken server, which a restart fixes, or an overloaded one, which a restart does not.
+ *
+ * @param closeWait connections of the main port in CLOSE-WAIT, or -1 if unknown (not Linux)
  */
-record ServerLoad(long connections, int maxConnections, int busyThreads, int maxThreads) {
+record ServerLoad(long connections, int maxConnections, int busyThreads, int maxThreads, long closeWait) {
 
-    /** Tomcat accepts no more connections: the #12 failure. */
+    /** Tomcat accepts no more connections. */
     boolean connectionsFull() {
         return maxConnections > 0 && connections >= maxConnections;
     }
@@ -23,9 +26,28 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
         return maxThreads > 0 && busyThreads >= maxThreads;
     }
 
+    /**
+     * Most connections belong to clients that are gone (leaked streams): a restart releases them. Unknown counts as
+     * leaked, so without the information the watchdog restarts as it would for any connection limit.
+     */
+    boolean connectionsLeaked() {
+        return closeWait < 0 || closeWait * 2 > connections;
+    }
+
+    /**
+     * The server is busy with live clients: every thread works while connections are left, or the connection limit
+     * is reached by clients that are still there. A restart would only drop every session, and clients would come
+     * back to the same load.
+     */
+    boolean overloaded() {
+        return threadsFull() && !connectionsFull() || connectionsFull() && !connectionsLeaked();
+    }
+
     @Override
     public String toString() {
-        return "connections " + connections + "/" + maxConnections + ", busy threads " + busyThreads + "/" + maxThreads;
+        return "connections " + connections + "/" + maxConnections
+                + (closeWait >= 0 ? " (" + closeWait + " in CLOSE-WAIT)" : "")
+                + ", busy threads " + busyThreads + "/" + maxThreads;
     }
 
     /** Reads the load of the given server, or returns {@code null} if it is not a Tomcat with a known executor. */
@@ -34,9 +56,10 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
                 || !(tomcat.getTomcat().getConnector().getProtocolHandler() instanceof AbstractProtocol<?> protocol)) {
             return () -> null;
         }
+        int port = webServer.getPort();
         return () -> protocol.getExecutor() instanceof ThreadPoolExecutor executor
                 ? new ServerLoad(protocol.getConnectionCount(), protocol.getMaxConnections(),
-                        executor.getActiveCount(), executor.getMaximumPoolSize())
+                        executor.getActiveCount(), executor.getMaximumPoolSize(), TcpConnectionStates.closeWaitCount(port))
                 : null;
     }
 }
