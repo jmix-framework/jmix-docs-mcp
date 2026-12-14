@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'io.jmix'
-version = '0.0.1-SNAPSHOT'
+version = '1.1.0'
 description = 'mcp-docs'
 
 java {
@@ -51,6 +51,15 @@ dependencyManagement {
     }
 }
 
+// The version reaches MCP clients as serverInfo.version (spring.ai.mcp.server.version in application.properties)
+tasks.named('processResources') {
+    inputs.property('version', project.version)
+    filesMatching('application.properties') {
+        filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: [version: project.version.toString()])
+    }
+}
+
 tasks.named('test') {
     useJUnitPlatform()
+    systemProperty 'project.version', project.version.toString()
 }

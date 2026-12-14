@@ -45,6 +45,24 @@ import static org.mockito.Mockito.when;
 })
 class McpProtocolE2ETest extends BaseE2ETest {
 
+    @Test
+    void serverInfoCarriesTheNameAndTheBuildVersionOnBothTransports() throws Exception {
+        // set by the Gradle test task from the project version, which the build also writes into serverInfo
+        String buildVersion = System.getProperty("project.version");
+        assertThat(buildVersion).as("project.version system property").isNotBlank();
+
+        try (McpTestClient client = newTestClient()) {
+            client.connect();
+            assertThat(client.getServerInfo().path("name").asString()).isEqualTo("jmix-docs-mcp");
+            assertThat(client.getServerInfo().path("version").asString()).isEqualTo(buildVersion);
+        }
+        try (McpSseTestClient client = newSseTestClient()) {
+            client.connect();
+            assertThat(client.getServerInfo().path("name").asString()).isEqualTo("jmix-docs-mcp");
+            assertThat(client.getServerInfo().path("version").asString()).isEqualTo(buildVersion);
+        }
+    }
+
 
     @Test
     void testFullMcpProtocolFlow() throws Exception {

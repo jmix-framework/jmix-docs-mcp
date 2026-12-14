@@ -32,6 +32,7 @@ public class McpSseTestClient implements AutoCloseable {
     private final JsonMapper objectMapper;
     private final HttpClient httpClient;
     private String sessionId;
+    private JsonNode serverInfo;
     private final BlockingQueue<SseEvent> eventQueue;
     private Thread sseThread;
     private volatile boolean running;
@@ -168,9 +169,15 @@ public class McpSseTestClient implements AutoCloseable {
         post(initRequest);
         JsonNode response = awaitResponse("init", 10);
         logger.info("Initialized via SSE: {}", response.has("result"));
+        serverInfo = response.path("result").path("serverInfo");
 
         JsonNode notification = JsonRpcRequest.initializedNotification().build();
         post(notification);
+    }
+
+    /** The {@code serverInfo} of the initialize response ({@code name}, {@code version}). */
+    public JsonNode getServerInfo() {
+        return serverInfo;
     }
 
     public McpResponse.ToolCallResponse callTool(String toolName, Map<String, Object> arguments) throws Exception {
