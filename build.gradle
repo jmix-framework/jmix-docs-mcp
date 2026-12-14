@@ -29,6 +29,13 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
+    // Observability, as in jmix-ai-backend: metrics for Prometheus, logs over OTLP to the OpenTelemetry Collector
+    implementation 'io.micrometer:micrometer-registry-prometheus'
+    implementation 'org.springframework.boot:spring-boot-opentelemetry'
+    implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+    // Matches the OpenTelemetry version (1.68.0) managed by Spring Boot 4.2
+    implementation 'io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0:2.34.0-alpha'
+
     implementation 'org.springframework.ai:spring-ai-starter-mcp-server-webmvc'
 
     implementation 'org.apache.commons:commons-lang3:3.18.0'
