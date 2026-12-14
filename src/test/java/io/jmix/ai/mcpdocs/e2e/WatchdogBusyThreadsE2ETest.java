@@ -34,9 +34,10 @@ import static org.mockito.Mockito.when;
         "mcp.watchdog.enabled=true",
         "mcp.watchdog.initial-delay=500ms",
         "mcp.watchdog.interval=200ms",
-        "mcp.watchdog.timeout=500ms",
+        // long enough that a probe slowed down by the rest of the suite does not fail before the threads are busy
+        "mcp.watchdog.timeout=2s",
         "mcp.watchdog.failure-threshold=2",
-        "mcp.watchdog.overload-grace=3s"
+        "mcp.watchdog.overload-grace=6s"
 })
 class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
 
@@ -47,7 +48,7 @@ class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
     void waitsForGraceWhileAllThreadsAreBusy() throws Exception {
         List<McpSyncClient> clients = List.of(streamableClient(), streamableClient());
         when(backend.search(anyString(), any())).thenAnswer(invocation -> {
-            Thread.sleep(10_000); // a hung backend
+            Thread.sleep(15_000); // a hung backend
             return SEARCH_RESULT;
         });
 
@@ -57,12 +58,13 @@ class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
             calls.add(CompletableFuture.runAsync(() -> search(client, "entity")));
         }
         try {
-            // Probes fail from about 0.7s on; past the threshold, but within the 3s grace
-            Thread.sleep(2_000);
+            // Probes wait 2s for a thread and fail: the second failure, at about 5s, passes the threshold, but the
+            // 6s grace from the first failure has not run out
+            Thread.sleep(5_500);
             verify(terminator, never()).terminate(any());
 
-            // The threads stay busy past the grace: now it restarts
-            verify(terminator, timeout(6_000)).terminate(any());
+            // The threads stay busy past the grace (about 8.5s): now it restarts
+            verify(terminator, timeout(8_000)).terminate(any());
         } finally {
             CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).join();
             clients.forEach(McpSyncClient::close);

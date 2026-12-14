@@ -34,7 +34,8 @@ import static org.mockito.Mockito.verify;
         "mcp.watchdog.enabled=true",
         "mcp.watchdog.initial-delay=500ms",
         "mcp.watchdog.interval=200ms",
-        "mcp.watchdog.timeout=1s",
+        // long enough that a probe slowed down by the rest of the suite does not count as a failure
+        "mcp.watchdog.timeout=3s",
         "mcp.watchdog.failure-threshold=2",
         "server.tomcat.max-connections=3"
 })
@@ -62,7 +63,8 @@ class SelfProbeWatchdogE2ETest extends BaseE2ETest {
         }
 
         ArgumentCaptor<Runnable> diagnostics = ArgumentCaptor.forClass(Runnable.class);
-        verify(terminator, timeout(10_000)).terminate(diagnostics.capture());
+        // two probes that time out after 3s each
+        verify(terminator, timeout(15_000)).terminate(diagnostics.capture());
 
         // The diagnostics log the reason and the thread dump in parts small enough for Loki (256 KB per line)
         List<ILoggingEvent> logged = logsOf(SelfProbeWatchdog.class, diagnostics.getValue());
