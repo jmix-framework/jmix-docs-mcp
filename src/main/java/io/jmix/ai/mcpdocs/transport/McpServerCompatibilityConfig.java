@@ -1,4 +1,6 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.transport;
+
+import io.jmix.ai.mcpdocs.SettingChecks;
 
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -67,7 +69,7 @@ public class McpServerCompatibilityConfig {
         };
     }
 
-    static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
+    private static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
         SettingChecks.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
         if (keepAlive == null) {
             return;
@@ -102,7 +104,7 @@ public class McpServerCompatibilityConfig {
         };
     }
 
-    static McpServerFeatures.SyncToolSpecification withoutSchemaDeclaration(
+    private static McpServerFeatures.SyncToolSpecification withoutSchemaDeclaration(
             McpServerFeatures.SyncToolSpecification spec) {
         McpSchema.Tool tool = spec.tool();
         if (tool.inputSchema() == null || !tool.inputSchema().containsKey("$schema")) {

@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-import static io.jmix.ai.mcpdocs.config.SettingChecks.requirePositive;
+import static io.jmix.ai.mcpdocs.SettingChecks.requirePositive;
 
 /**
  * Request limits, token budgets and query limits ({@code rate-limit.*}). The defaults are the production values; tests

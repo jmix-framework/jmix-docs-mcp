@@ -1,4 +1,6 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.transport;
+
+import io.jmix.ai.mcpdocs.SettingChecks;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 

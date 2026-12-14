@@ -1,4 +1,4 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.transport;
 
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;

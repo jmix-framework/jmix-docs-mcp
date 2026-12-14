@@ -1,6 +1,6 @@
 package io.jmix.ai.mcpdocs.unit;
 
-import io.jmix.ai.mcpdocs.config.SseCompatProperties;
+import io.jmix.ai.mcpdocs.transport.SseCompatProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
