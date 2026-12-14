@@ -6,7 +6,7 @@ import java.time.Duration;
 
 /**
  * Settings of {@link SelfProbeWatchdog}. With the defaults, a server that stops answering is restarted after
- * about 1.5 to 3 minutes; one whose request threads are all busy only after {@code busy-threads-grace}.
+ * about 1.5 to 3 minutes; an overloaded one only after {@code overload-grace}.
  */
 @ConfigurationProperties(prefix = "mcp.watchdog")
 public class WatchdogProperties {
@@ -21,11 +21,11 @@ public class WatchdogProperties {
     /** Consecutive failed probes after which the process exits. */
     private int failureThreshold = 3;
     /**
-     * How long probes may keep failing while every request thread is busy before the process exits. Busy threads
-     * mostly mean tool calls waiting for a slow backend, which a restart does not fix; this is well above the
-     * backend timeouts (10s connect + 60s read), so only threads that never come back lead to a restart.
+     * How long probes may keep failing while the server is overloaded (see {@link ServerLoad#overloaded()}) before
+     * the process exits. A restart does not fix overload; this is well above the backend timeouts (10s connect + 60s
+     * read), so only a server that stays stuck is restarted.
      */
-    private Duration busyThreadsGrace = Duration.ofMinutes(10);
+    private Duration overloadGrace = Duration.ofMinutes(10);
 
     public boolean isEnabled() {
         return enabled;
@@ -73,12 +73,12 @@ public class WatchdogProperties {
         this.failureThreshold = failureThreshold;
     }
 
-    public Duration getBusyThreadsGrace() {
-        return busyThreadsGrace;
+    public Duration getOverloadGrace() {
+        return overloadGrace;
     }
 
-    public void setBusyThreadsGrace(Duration busyThreadsGrace) {
-        this.busyThreadsGrace = requirePositive(busyThreadsGrace, "mcp.watchdog.busy-threads-grace");
+    public void setOverloadGrace(Duration overloadGrace) {
+        this.overloadGrace = requirePositive(overloadGrace, "mcp.watchdog.overload-grace");
     }
 
     /** At least a millisecond: the values are used as millisecond timeouts, where 0 would mean no timeout. */

@@ -4,6 +4,17 @@
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
 
+    <!-- Console output never blocks the caller: if stdout stalls (a stuck Docker daemon or shim), request threads
+         and the watchdog keep running. When the queue is 80% full, INFO and below are dropped first, which keeps
+         room for warnings and errors such as the watchdog's thread dump; a full queue drops anything. Pending events
+         are written out when the application stops. -->
+    <appender name="ASYNC_CONSOLE" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <neverBlock>true</neverBlock>
+        <maxFlushTime>5000</maxFlushTime>
+        <appender-ref ref="CONSOLE"/>
+    </appender>
+
     <!-- Also sends log events to the OpenTelemetry Collector (and on to Loki), as jmix-ai-backend does.
          Exports only when management.opentelemetry.logging.export.otlp.endpoint is set; see OpenTelemetryAppenderInitializer. -->
     <appender name="OpenTelemetry" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
@@ -11,11 +22,11 @@
     <!-- The exporter's own errors go to the console only: through the OpenTelemetry appender they would feed
          the export that is failing -->
     <logger name="io.opentelemetry" additivity="false">
-        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="ASYNC_CONSOLE"/>
     </logger>
 
     <root level="INFO">
-        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="ASYNC_CONSOLE"/>
         <appender-ref ref="OpenTelemetry"/>
     </root>
 </configuration>

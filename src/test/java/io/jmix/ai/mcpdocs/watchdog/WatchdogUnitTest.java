@@ -11,23 +11,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class WatchdogUnitTest {
 
     @Test
-    void countsCloseWaitSocketsOfThePort() {
-        List<String> table = List.of(
-                "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
-                // 0.0.0.0:8080 LISTEN
-                "   0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 1 1",
-                // 172.18.0.5:8080 <- nginx, CLOSE-WAIT
-                "   1: 050012AC:1F90 020012AC:D4C2 08 00000000:00000000 00:00000000 00000000  1001        0 2 1",
-                "   2: 050012AC:1F90 020012AC:D4C4 08 00000000:00000000 00:00000000 00000000  1001        0 3 1",
-                // ESTABLISHED on 8080
-                "   3: 050012AC:1F90 020012AC:D4C6 01 00000000:00000000 00:00000000 00000000  1001        0 4 1",
-                // CLOSE-WAIT of an outgoing connection to the backend (local port 41000)
-                "   4: 050012AC:A028 030012AC:1F91 08 00000000:00000000 00:00000000 00000000  1001        0 5 1");
-
-        assertThat(CloseWaitMetrics.countCloseWait(table, 8080)).isEqualTo(2);
-    }
-
-    @Test
     void splitsThreadDumpBetweenThreads() {
         String thread = "\"worker\" #1 RUNNABLE\n" + "\tat x.Y.z(Y.java:1)\n".repeat(400);
         String dump = (thread + "\n\n").repeat(20);
@@ -47,5 +30,32 @@ class WatchdogUnitTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> properties.setInterval(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void exitsWithCodeTwo() {
+        // documented for operators (README, alert rules); keep it stable
+        assertThat(SelfProbeWatchdog.EXIT_CODE).isEqualTo(2);
+    }
+
+    @Test
+    void tellsOverloadFromABrokenServer() {
+        // every thread busy, connections left: a slow backend
+        assertThat(load(10, 3000, 200, 200, 0).overloaded()).isTrue();
+        // connection limit reached by live clients, a few leaving (normal churn within one keep-alive interval)
+        assertThat(load(3000, 3000, 5, 200, 300).overloaded()).isTrue();
+        // connection limit reached, more than 10% leaked streams: restart
+        assertThat(load(3000, 3000, 5, 200, 301).overloaded()).isFalse();
+        assertThat(load(3000, 3000, 5, 200, 2000).overloaded()).isFalse();
+        // connection limit reached, CLOSE-WAIT unknown (not Linux): restart, as before
+        assertThat(load(3000, 3000, 5, 200, -1).overloaded()).isFalse();
+        // neither limit reached, yet the probe fails (file descriptors, a wedged acceptor): restart
+        assertThat(load(10, 3000, 5, 200, 0).overloaded()).isFalse();
+        // everything full and leaked: restart
+        assertThat(load(3000, 3000, 200, 200, 3000).overloaded()).isFalse();
+    }
+
+    private static ServerLoad load(long connections, int maxConnections, int busy, int maxThreads, long closeWait) {
+        return new ServerLoad(connections, maxConnections, busy, maxThreads, closeWait);
     }
 }
