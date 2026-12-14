@@ -2,7 +2,7 @@ package io.jmix.ai.mcpdocs.watchdog;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-import static io.jmix.ai.mcpdocs.config.SettingChecks.requirePositive;
+import static io.jmix.ai.mcpdocs.SettingChecks.requirePositive;
 
 import java.time.Duration;
 

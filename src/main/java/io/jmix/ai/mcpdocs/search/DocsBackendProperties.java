@@ -4,7 +4,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 
-import static io.jmix.ai.mcpdocs.config.SettingChecks.requirePositive;
+import static io.jmix.ai.mcpdocs.SettingChecks.requirePositive;
 
 /**
  * The docs backend ({@code jmix.ai.backend.*}). The URL has no default: {@code application.properties} takes it from

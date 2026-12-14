@@ -1,4 +1,4 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs;
 
 import java.time.Duration;
 

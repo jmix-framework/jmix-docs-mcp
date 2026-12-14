@@ -1,4 +1,4 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.monitoring;
 
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender;
