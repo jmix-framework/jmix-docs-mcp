@@ -159,9 +159,62 @@ Multi-layer protection via `McpRequestValidator`:
 
 **Threads.** This is the weak spot. A tool call holds a thread for as long as the backend takes: up to 10s to connect plus 60s for each read (`jmix.ai.backend.connect-timeout`, `read-timeout`), and longer if the backend trickles data. The rate limits admit bursts: 800 calls at once globally, 300 per IP. So a single burst of 200 calls against a hung backend takes every thread. Further requests, health checks included, then wait in the unbounded queue instead of being rejected.
 
+## Monitoring
+
+Set up the same way as in [jmix-ai-backend](https://github.com/jmix-framework/jmix-ai-backend): Prometheus for metrics and the OpenTelemetry Collector for logs. Both run on `jmix-ai-network`.
+
+| What | Where |
+|------|-------|
+| Metrics | `http://jmix-mcp-docs:8090/actuator/prometheus`, on the management port. Docker does not publish it, so it is reachable only inside `jmix-ai-network`. |
+| Liveness / readiness | `/livez` and `/readyz` on the main port 8080. The Docker health check and the watchdog use them. |
+| Logs | OTLP to `http://otel-collector:4318/v1/logs` (`OTEL_LOGS_ENDPOINT` in `docker-compose.yml`), and on to Loki, labelled with the service name `mcp-docs` |
+
+Prometheus scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: mcp-docs
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ['jmix-mcp-docs:8090']
+rule_files:
+  - mcp-docs-alerts.yml   # monitoring/prometheus/mcp-docs-alerts.yml
+```
+
+The key metrics, all tagged `application="mcp-docs"`:
+
+| Metric | Meaning |
+|--------|---------|
+| `tomcat_connections_current_connections` / `tomcat_connections_config_max_connections` | open connections (every open SSE stream is one) against the limit |
+| `tomcat_threads_busy_threads` / `tomcat_threads_config_max_threads` | request threads in use (tool calls) against the limit |
+| `jvm_memory_used_bytes{area="heap"}` | heap; each open SSE stream holds about 110 KB |
+| `mcp_watchdog_consecutive_failures` | failed self-probes in a row; the watchdog restarts the server at 3 |
+| `process_start_time_seconds` | changes on every restart |
+
+[`monitoring/prometheus/mcp-docs-alerts.yml`](monitoring/prometheus/mcp-docs-alerts.yml) holds the alerting rules:
+- the target is down;
+- the server restarted;
+- the watchdog probe is failing;
+- connections are near the limit;
+- request threads are almost all busy;
+- the heap is almost full;
+- optionally, CLOSE-WAIT sockets on the host (needs `node_exporter --collector.tcpstat`).
+
+Alerts on nginx 5xx/504 belong with the nginx configuration (#20).
+
+## Self-healing
+
+Docker's health check only marks a container `unhealthy`, and `restart: unless-stopped` reacts only to the process exiting. So the application watches itself:
+
+1. Every 30s (`mcp.watchdog.interval`) it opens a **new** connection to `/livez` on port 8080. A probe that waits longer than 10s (`mcp.watchdog.timeout`) or gets no 200 fails. The probe goes through the same accept queue, connection limit and request threads as clients, so it fails in each #12-like case: the connection limit is reached, file descriptors run out, or every thread is busy.
+2. After 3 failures in a row (`mcp.watchdog.failure-threshold`), it logs the reason and a full thread dump, then exits with **code 2**. The thread dump is the evidence that a restart would otherwise lose. Before exiting it shuts down gracefully, which can take up to 30s while open SSE streams are closed; if shutdown hangs, the process is halted after 60s.
+3. `restart: unless-stopped` starts the container again. Clients reconnect and re-initialize their sessions.
+
+From the moment the server stops answering to the restart takes about 1.5 to 3 minutes. The watchdog starts probing 60s after startup (`mcp.watchdog.initial-delay`), and `mcp.watchdog.enabled=false` turns it off.
+
 ## Incident runbook
 
-When the server stops answering (504 from nginx, failing health checks), collect this **before restarting**.
+When the server stops answering (504 from nginx, failing health checks), the watchdog restarts it within a few minutes and logs a thread dump first (see "Self-healing"). Collect this either way. If the server is still hung, do it **before restarting**. After a watchdog restart, it shows why the server hung.
 - Run it on the Docker host as a user who can run `docker` and `sudo`.
 - The image has a JRE only, so there is no `jstack` or `jcmd`. The thread dump goes to the container log.
 - A restart clears the container's OOM flag, so the OOM evidence must be collected first as well.
@@ -186,7 +239,7 @@ fi
 docker logs --since 2h $C > $OUT/app.log 2>&1
 ```
 
-Check that `app.log` contains `Full thread dump`. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
+Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the container was still running. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
 
 | What the files show | Limit hit |
 |---------------------|-----------|
@@ -195,6 +248,7 @@ Check that `app.log` contains `Full thread dump`. Then restart (`docker restart 
 | About 200 `http-nio-8080-exec` threads wait for the backend (`NioSocketImpl.timedRead` under `RestClient`); `listen.txt` Recv-Q near 0 | request threads: the backend is slow or hung |
 | `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
 | `ExitCode=3` and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
+| `ExitCode=2` and `app.log` has "Watchdog: 3 consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
 | `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
 The nginx error log helps too.

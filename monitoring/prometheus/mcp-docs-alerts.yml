@@ -1,0 +1,75 @@
+# Prometheus alerting rules for jmix-mcp-docs (#18). Load them with `rule_files` in prometheus.yml.
+# Metrics come from http://jmix-mcp-docs:8090/actuator/prometheus, scraped as job "mcp-docs" (see README, "Monitoring").
+groups:
+  - name: mcp-docs
+    rules:
+      - alert: McpDocsDown
+        expr: up{job="mcp-docs"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "jmix-mcp-docs metrics endpoint is unreachable"
+          description: "The container is down or restarting in a loop. Check `docker ps -a` and the incident runbook in the README."
+
+      - alert: McpDocsRestarted
+        expr: changes(process_start_time_seconds{application="mcp-docs"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs restarted"
+          description: >-
+            Exit code 2 means the watchdog restarted a server that stopped answering. Its log has the reason
+            and a thread dump ("Watchdog:" lines). Exit code 3 means the Java heap ran out.
+
+      - alert: McpDocsWatchdogProbeFailing
+        expr: mcp_watchdog_consecutive_failures{application="mcp-docs"} > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs does not answer its own health probe"
+          description: "{{ $value }} consecutive failed probes; the watchdog restarts the server at 3."
+
+      - alert: McpDocsConnectionsNearLimit
+        expr: >-
+          max by (instance) (tomcat_connections_current_connections{application="mcp-docs"})
+          / max by (instance) (tomcat_connections_config_max_connections{application="mcp-docs"}) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs uses over 80% of its connection limit"
+          description: >-
+            At the limit Tomcat stops accepting connections (#12). Many CLOSE-WAIT sockets on the host mean
+            leaked streams; otherwise it is real load, and max-connections, -Xmx and mem_limit must grow together.
+
+      - alert: McpDocsThreadsBusy
+        expr: >-
+          max by (instance) (tomcat_threads_busy_threads{application="mcp-docs"})
+          / max by (instance) (tomcat_threads_config_max_threads{application="mcp-docs"}) > 0.9
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs request threads are almost all busy"
+          description: "Tool calls hold a thread until the AI backend answers; a slow or hung backend uses them up."
+
+      - alert: McpDocsHeapHigh
+        expr: >-
+          jvm_memory_used_bytes{application="mcp-docs",area="heap",id="G1 Old Gen"}
+          / jvm_memory_max_bytes{application="mcp-docs",area="heap",id="G1 Old Gen"} > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs heap is over 90% full"
+          description: "Each open SSE stream holds about 110 KB of heap. A full heap ends the JVM with exit code 3."
+
+      # Needs node_exporter with --collector.tcpstat on the Docker host. Counts CLOSE-WAIT sockets of the whole host.
+      # - alert: HostCloseWaitSockets
+      #   expr: node_tcp_connection_states{state="close_wait"} > 500
+      #   for: 10m
+      #   labels:
+      #     severity: warning
+      #   annotations:
+      #     summary: "Many CLOSE-WAIT sockets on the Docker host (the #12 leak pattern)"

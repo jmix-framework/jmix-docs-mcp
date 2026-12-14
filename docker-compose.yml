@@ -22,6 +22,14 @@ services:
       # SPRING_AI_MCP_SERVER_STREAMABLEHTTP_KEEPALIVEINTERVAL: 30s
       # MCP_SERVER_SSECOMPAT_KEEPALIVEINTERVAL: 30s
 
+      # Logs to the OpenTelemetry Collector of the observability stack on jmix-ai-network, as jmix-ai-backend does.
+      # An unreachable collector does not affect the service. To turn export off, set
+      # MANAGEMENT_LOGGING_EXPORT_OTLP_ENABLED=false (an empty endpoint fails startup).
+      MANAGEMENT_OPENTELEMETRY_LOGGING_EXPORT_OTLP_ENDPOINT: ${OTEL_LOGS_ENDPOINT:-http://otel-collector:4318/v1/logs}
+
+    # Actuator (/actuator/prometheus, /actuator/health) listens on port 8090, which is deliberately not published:
+    # Prometheus scrapes jmix-mcp-docs:8090 inside jmix-ai-network. Only port 8080 is public.
+
     # Every connection uses a file descriptor: keep the limit well above server.tomcat.max-connections (3000).
     ulimits:
       nofile:
@@ -40,9 +48,12 @@ services:
         max-size: "50m"
         max-file: "5"
 
+    # Restarts the container when it exits, including when the watchdog ends a hung server (exit code 2).
     restart: unless-stopped
+    # /livez on the main port goes through the same connector as clients. Docker only marks the container
+    # unhealthy; the restart itself comes from the watchdog (see README, "Self-healing").
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/livez"]
       interval: 30s
       timeout: 10s
       retries: 3
