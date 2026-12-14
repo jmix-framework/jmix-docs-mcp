@@ -2,12 +2,21 @@ package io.jmix.ai.mcpdocs.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 @ConfigurationProperties(prefix = "mcp.server.sse-compat")
 public class SseCompatProperties {
 
     private boolean enabled = false;
     private String sseEndpoint = "/sse";
     private String messageEndpoint = "/message";
+    /**
+     * Interval of MCP ping messages sent over open SSE streams. The SDK opens SSE streams
+     * without an async timeout, so without periodic writes a stream whose client has gone
+     * away is never detected and its socket stays in CLOSE_WAIT forever.
+     * {@code null} disables keep-alive; zero or negative values are rejected.
+     */
+    private Duration keepAliveInterval = Duration.ofSeconds(30);
 
     public boolean isEnabled() {
         return enabled;
@@ -31,5 +40,14 @@ public class SseCompatProperties {
 
     public void setMessageEndpoint(String messageEndpoint) {
         this.messageEndpoint = messageEndpoint;
+    }
+
+    public Duration getKeepAliveInterval() {
+        return keepAliveInterval;
+    }
+
+    public void setKeepAliveInterval(Duration keepAliveInterval) {
+        McpKeepAliveValidator.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
+        this.keepAliveInterval = keepAliveInterval;
     }
 }

@@ -14,9 +14,19 @@ services:
       # Change this to your AI Backend service name if in same docker network
       JMIX_AI_BACKEND_URL: ${JMIX_AI_BACKEND_URL:-http://localhost:8081}
  
-      # Java options (optional)
-      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m}
- 
+      # Java options (optional). ExitOnOutOfMemoryError lets the restart policy recover the container.
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -XX:+ExitOnOutOfMemoryError}
+
+      # MCP keep-alive ping interval for SSE streams (must stay below the proxy read timeout)
+      # SPRING_AI_MCP_SERVER_STREAMABLEHTTP_KEEPALIVEINTERVAL: 30s
+      # MCP_SERVER_SSECOMPAT_KEEPALIVEINTERVAL: 30s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
