@@ -189,14 +189,15 @@ The key metrics, all tagged `application="mcp-docs"`:
 | `tomcat_threads_busy_threads` / `tomcat_threads_config_max_threads` | request threads in use (tool calls) against the limit |
 | `jvm_memory_used_bytes{area="heap"}` | heap; each open SSE stream holds about 110 KB |
 | `mcp_tcp_close_wait_connections` | sockets of port 8080 in CLOSE-WAIT: the #12 leak. It is read from the container's own `/proc/net/tcp`, which a host-level node_exporter does not see |
-| `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`, `backend_rejected` (4xx, the client's input), `backend_error` (5xx), `backend_unreachable`, `error` |
-| `http_client_requests_seconds_count{uri="/api/v2/search"}` | requests to the AI backend by HTTP `status` and `outcome` |
+| `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`; `backend_rejected` (400/422, the client's input); `backend_error` (other 4xx, 5xx, a redirect, or a body that is not a search result); `backend_unreachable` (refused, unknown host, timeout); `error` (a failure in this server) |
+| `http_client_requests_seconds_count{uri="/api/v2/search"}` | requests to the AI backend by HTTP `status` and `outcome` (`uri` includes the path of `JMIX_AI_BACKEND_URL`, if it has one) |
 | `mcp_watchdog_consecutive_failures` | failed self-probes in a row |
 | `process_start_time_seconds` | changes on every restart |
 
 [`monitoring/prometheus/mcp-docs-alerts.yml`](monitoring/prometheus/mcp-docs-alerts.yml) holds the alerting rules:
 - the target is down;
 - most tool calls fail because of the AI backend (`McpDocsBackendFailing`, critical). `/livez` and the watchdog check only this server, so a dead or misconfigured backend shows only here;
+- tool calls fail inside this server (`McpDocsToolInternalErrors`);
 - the server restarted;
 - the watchdog probe is failing;
 - connections are near the limit;

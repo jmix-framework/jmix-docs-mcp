@@ -129,6 +129,65 @@ class JmixContentSearchServiceTest {
 
         assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
                 .isInstanceOf(BackendRequestException.class)
-                .hasMessage("Jmix docs backend rejected the request (HTTP 503 Service Unavailable)");
+                .hasMessage("The Jmix docs backend failed (HTTP 503 Service Unavailable). Try again later.")
+                .satisfies(e -> assertThat(((BackendRequestException) e).getBackendDetail())
+                        .contains("connection pool exhausted"));
+    }
+
+    @Test
+    void treatsOnlyValidationErrorsAsRejections() {
+        server.expect(requestTo(SEARCH_URL))
+                .andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+                        .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                        .body("{\"status\":422,\"detail\":\"Unknown Jmix version: 9\"}"));
+
+        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
+                .isInstanceOfSatisfying(BackendRequestException.class,
+                        e -> assertThat(e.isRejection()).isTrue())
+                .hasMessage("Jmix docs backend rejected the request (HTTP 422 Unprocessable Content): "
+                        + "Unknown Jmix version: 9");
+    }
+
+    @Test
+    void reportsAWrongBackendUrlAsABackendFailureNotARejection() {
+        server.expect(requestTo(SEARCH_URL))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"status\":404,\"message\":\"No static resource api/v2/search\"}"));
+
+        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
+                .isInstanceOfSatisfying(BackendRequestException.class,
+                        e -> assertThat(e.isRejection()).isFalse())
+                .hasMessage("The Jmix docs backend failed (HTTP 404 Not Found). Try again later.");
+    }
+
+    @Test
+    void reportsARedirectAsABackendFailure() {
+        server.expect(requestTo(SEARCH_URL))
+                .andRespond(withStatus(HttpStatus.MOVED_PERMANENTLY)
+                        .location(java.net.URI.create("https://backend/api/v2/search"))
+                        .contentType(MediaType.TEXT_HTML)
+                        .body("<html>moved</html>"));
+
+        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
+                .isInstanceOfSatisfying(BackendRequestException.class, e -> {
+                    assertThat(e.isRejection()).isFalse();
+                    assertThat(e.getBackendDetail()).contains("https://backend/api/v2/search");
+                })
+                .hasMessage("The Jmix docs backend failed (HTTP 301 Moved Permanently). Try again later.");
+    }
+
+    @Test
+    void rejectsSuccessfulResponsesThatAreNotSearchResults() {
+        for (String body : new String[]{"", "<html>maintenance</html>", "{\"results\":[]}"}) {
+            server.reset();
+            server.expect(requestTo(SEARCH_URL)).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
+                    .as("body: %s", body)
+                    .isInstanceOfSatisfying(BackendRequestException.class,
+                            e -> assertThat(e.isRejection()).isFalse())
+                    .hasMessage("The Jmix docs backend returned an invalid response. Try again later.");
+        }
     }
 }
