@@ -101,12 +101,11 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
                 }
                 return;
             }
-            long now = System.nanoTime();
             ServerLoad load = loadReader.get();
-            RestartDecision decision = policy.onFailure(load, now);
+            RestartDecision decision = policy.onFailure(load);
             int failures = policy.failures();
             consecutiveFailures.set(failures);
-            Duration failingFor = policy.failingFor(now);
+            Duration failingFor = policy.failingFor();
             logger.warn("Watchdog: probe {} of {} failed: {} ({})", failures, properties.getFailureThreshold(),
                     failure, load);
             if (decision == RestartDecision.WAIT) {

@@ -6,8 +6,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 
 /**
- * Request limits, token budgets and query limits ({@code rate-limit.*}). The defaults are the production values; tests
- * override them in {@code application-test.properties}.
+ * Request limits, token budgets and query limits ({@code rate-limit.*}), with the production values as defaults.
  */
 @Component
 @ConfigurationProperties(prefix = "rate-limit")
