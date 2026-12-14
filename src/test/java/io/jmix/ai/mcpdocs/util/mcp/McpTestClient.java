@@ -31,6 +31,7 @@ public class McpTestClient implements AutoCloseable {
     private final JsonMapper objectMapper;
     private final HttpClient httpClient;
     private String sessionId;
+    private JsonNode serverInfo;
 
     public McpTestClient(String baseUrl) {
         this(baseUrl, "/mcp");
@@ -54,9 +55,15 @@ public class McpTestClient implements AutoCloseable {
         JsonNode initRequest = JsonRpcRequest.initialize("init").build();
         JsonNode response = postAndGetResponse(initRequest);
         logger.info("Initialized: {}", response.has("result"));
+        serverInfo = response.path("result").path("serverInfo");
 
         JsonNode notification = JsonRpcRequest.initializedNotification().build();
         postNotification(notification);
+    }
+
+    /** The {@code serverInfo} of the initialize response ({@code name}, {@code version}). */
+    public JsonNode getServerInfo() {
+        return serverInfo;
     }
 
     public McpResponse.ToolCallResponse callTool(String toolName, Map<String, Object> arguments) throws Exception {
