@@ -1,10 +1,15 @@
 package io.jmix.ai.mcpdocs.monitoring;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mockStatic;
 
 class TcpConnectionStatesTest {
 
@@ -24,6 +29,21 @@ class TcpConnectionStatesTest {
                 // CLOSE-WAIT of an outgoing connection to the backend (local port 41000)
                 "   4: 050012AC:A028 030012AC:1F91 08 00000000:00000000 00:00000000 00000000  1001        0 5 1");
 
-        assertThat(TcpConnectionStates.countCloseWait(table, 8080)).isEqualTo(2);
+        try (MockedStatic<Files> files = mockStatic(Files.class)) {
+            files.when(() -> Files.readAllLines(Path.of("/proc/net/tcp"))).thenReturn(table);
+            files.when(() -> Files.readAllLines(Path.of("/proc/net/tcp6"))).thenThrow(new IOException("no IPv6"));
+
+            assertThat(TcpConnectionStates.closeWaitCount(8080)).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void isUnknownWhereTheTablesCannotBeRead() {
+        try (MockedStatic<Files> files = mockStatic(Files.class)) {
+            files.when(() -> Files.readAllLines(Path.of("/proc/net/tcp"))).thenThrow(new IOException("not Linux"));
+            files.when(() -> Files.readAllLines(Path.of("/proc/net/tcp6"))).thenThrow(new IOException("not Linux"));
+
+            assertThat(TcpConnectionStates.closeWaitCount(8080)).isEqualTo(-1);
+        }
     }
 }

@@ -47,7 +47,7 @@ public class SearchAdmission {
             return refuse(ip, "Validation error: Query text exceeds maximum length of " + input.getMaxQueryLength()
                     + " characters (got " + query.length() + ")");
         }
-        int tokens = TokenEstimator.estimateTokens(query);
+        int tokens = estimateTokens(query);
         if (tokens > input.getMaxEstimatedInputTokens()) {
             return refuse(ip, "Validation error: Estimated input tokens (" + tokens + ") exceeds maximum of "
                     + input.getMaxEstimatedInputTokens());
@@ -72,5 +72,10 @@ public class SearchAdmission {
     /** At least a second: "retry after 0s" would invite an immediate retry that fails again. */
     private static long roundUpToSeconds(Duration wait) {
         return Math.max(1, (wait.toNanos() + 999_999_999L) / 1_000_000_000L);
+    }
+
+    /** About 4 characters per token for English text. */
+    private static int estimateTokens(String text) {
+        return (int) Math.ceil(text.length() / 4.0);
     }
 }

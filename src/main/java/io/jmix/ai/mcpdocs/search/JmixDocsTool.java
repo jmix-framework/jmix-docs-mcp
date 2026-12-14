@@ -17,7 +17,7 @@ import java.util.Optional;
 @Component
 public class JmixDocsTool {
 
-    static final String NAME = "search-jmix-docs";
+    public static final String NAME = "search-jmix-docs";
 
     private static final String INTERNAL_ERROR_MESSAGE = "Internal error.";
 

@@ -12,11 +12,11 @@ import org.springframework.stereotype.Component;
  * Same setup as in jmix-ai-backend.
  */
 @Component
-class OpenTelemetryAppenderInitializer implements InitializingBean {
+public class OpenTelemetryAppenderInitializer implements InitializingBean {
 
     private final OpenTelemetry openTelemetry;
 
-    OpenTelemetryAppenderInitializer(OpenTelemetry openTelemetry) {
+    public OpenTelemetryAppenderInitializer(OpenTelemetry openTelemetry) {
         this.openTelemetry = openTelemetry;
     }
 

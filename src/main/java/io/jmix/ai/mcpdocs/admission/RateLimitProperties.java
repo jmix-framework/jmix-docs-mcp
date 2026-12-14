@@ -49,7 +49,7 @@ public class RateLimitProperties {
         private int capacity;
         private Duration refillDuration;
 
-        RequestRate(String prefix, int capacity, Duration refillDuration) {
+        private RequestRate(String prefix, int capacity, Duration refillDuration) {
             this.prefix = prefix;
             this.capacity = capacity;
             this.refillDuration = refillDuration;
@@ -79,7 +79,7 @@ public class RateLimitProperties {
         private int perHour;
         private int perDay;
 
-        TokenWindows(String prefix, int perMinute, int perHour, int perDay) {
+        private TokenWindows(String prefix, int perMinute, int perHour, int perDay) {
             this.prefix = prefix;
             this.perMinute = perMinute;
             this.perHour = perHour;

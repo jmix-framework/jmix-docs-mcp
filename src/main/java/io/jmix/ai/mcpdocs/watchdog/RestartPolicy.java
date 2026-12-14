@@ -12,15 +12,7 @@ import java.time.Duration;
  * {@code overloadGrace}: one sample that looks like a leak, for example right after many clients disconnected at
  * once, is not enough to drop every session of a busy server.
  */
-final class RestartPolicy {
-
-    enum Decision {
-        /** Fewer failures than the threshold so far. */
-        WAIT,
-        /** The server is overloaded, not broken, and the grace has not run out. */
-        WAIT_OVERLOAD,
-        RESTART
-    }
+public final class RestartPolicy {
 
     private final int failureThreshold;
     private final Duration overloadGrace;
@@ -29,13 +21,13 @@ final class RestartPolicy {
     private long failingSinceNanos;
     private boolean overloadSeen;
 
-    RestartPolicy(int failureThreshold, Duration overloadGrace) {
+    public RestartPolicy(int failureThreshold, Duration overloadGrace) {
         this.failureThreshold = failureThreshold;
         this.overloadGrace = overloadGrace;
     }
 
     /** A probe succeeded: the streak ends. Returns how many failures it had. */
-    int onSuccess() {
+    public int onSuccess() {
         int previous = failures;
         failures = 0;
         overloadSeen = false;
@@ -48,7 +40,7 @@ final class RestartPolicy {
      * @param load      the server's load at this failure, or {@code null} if unknown
      * @param nowNanos  the current {@link System#nanoTime()}
      */
-    Decision onFailure(ServerLoad load, long nowNanos) {
+    public RestartDecision onFailure(ServerLoad load, long nowNanos) {
         if (failures++ == 0) {
             failingSinceNanos = nowNanos;
         }
@@ -56,19 +48,19 @@ final class RestartPolicy {
             overloadSeen = true;
         }
         if (failures < failureThreshold) {
-            return Decision.WAIT;
+            return RestartDecision.WAIT;
         }
         if (overloadSeen && failingFor(nowNanos).compareTo(overloadGrace) < 0) {
-            return Decision.WAIT_OVERLOAD;
+            return RestartDecision.WAIT_OVERLOAD;
         }
-        return Decision.RESTART;
+        return RestartDecision.RESTART;
     }
 
-    int failures() {
+    public int failures() {
         return failures;
     }
 
-    Duration failingFor(long nowNanos) {
+    public Duration failingFor(long nowNanos) {
         return failures == 0 ? Duration.ZERO : Duration.ofNanos(nowNanos - failingSinceNanos);
     }
 }

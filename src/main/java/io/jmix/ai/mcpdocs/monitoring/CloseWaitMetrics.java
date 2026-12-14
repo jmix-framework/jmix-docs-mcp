@@ -11,11 +11,11 @@ import org.springframework.stereotype.Component;
  * leaked SSE streams (clients gone, server never noticed). NaN where it cannot be read (not Linux).
  */
 @Component
-class CloseWaitMetrics implements ApplicationListener<WebServerInitializedEvent> {
+public class CloseWaitMetrics implements ApplicationListener<WebServerInitializedEvent> {
 
     private final MeterRegistry meterRegistry;
 
-    CloseWaitMetrics(MeterRegistry meterRegistry) {
+    public CloseWaitMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
     }
 

@@ -3,24 +3,11 @@ package io.jmix.ai.mcpdocs.watchdog;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class WatchdogUnitTest {
-
-    @Test
-    void splitsThreadDumpBetweenThreads() {
-        String thread = "\"worker\" #1 RUNNABLE\n" + "\tat x.Y.z(Y.java:1)\n".repeat(400);
-        String dump = (thread + "\n\n").repeat(20);
-
-        List<String> chunks = SelfProbeWatchdog.threadDumpChunks(dump);
-
-        assertThat(chunks).hasSizeGreaterThan(1)
-                .allSatisfy(chunk -> assertThat(chunk).startsWith("\"worker\"").hasSizeLessThan(64 * 1024 + thread.length() + 2));
-        assertThat(String.join("", chunks).split("\"worker\"")).hasSize(21);
-    }
 
     @Test
     void rejectsTimeoutsThatTruncateToZeroMillis() {

@@ -17,10 +17,10 @@ import java.util.concurrent.CountDownLatch;
  * The halt thread is created at startup and only armed on termination, so a JVM that can no longer create
  * threads still has it.
  */
-class ExitingProcessTerminator implements ProcessTerminator {
+public class ExitingProcessTerminator implements ProcessTerminator {
 
     /** The asynchronous console appender of logback-spring.xml. */
-    static final String ASYNC_CONSOLE_APPENDER = "ASYNC_CONSOLE";
+    private static final String ASYNC_CONSOLE_APPENDER = "ASYNC_CONSOLE";
     private static final Duration LOG_DRAIN_TIMEOUT = Duration.ofSeconds(5);
 
     private final ConfigurableApplicationContext context;
@@ -67,7 +67,7 @@ class ExitingProcessTerminator implements ProcessTerminator {
     }
 
     /** Waits, at most {@code timeout}, until the asynchronous console appender has written out its queue. */
-    static void awaitLogQueueDrained(Duration timeout) {
+    private static void awaitLogQueueDrained(Duration timeout) {
         try {
             if (LoggerFactory.getILoggerFactory() instanceof LoggerContext loggerContext
                     && loggerContext.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)

@@ -46,19 +46,19 @@ public class SseCompatibilityConfig {
      * a standalone bean, which would conflict with the auto-configured Streamable HTTP
      * transport (Spring expects a single {@code McpServerTransportProviderBase} bean).
      */
-    record SseServerHolder(WebMvcSseServerTransportProvider transport, McpSyncServer server) {
+    public record SseServerHolder(WebMvcSseServerTransportProvider transport, McpSyncServer server) {
 
         /**
          * Closes the legacy SSE server when the context closes: its remaining sessions and their keep-alive pings.
          * Open streams themselves end earlier, when the web server shuts down.
          */
-        void close() {
+        public void close() {
             server.closeGracefully();
         }
     }
 
     @Bean(destroyMethod = "close")
-    SseServerHolder sseServerHolder(
+    public SseServerHolder sseServerHolder(
             @Qualifier("mcpServerJsonMapper") JsonMapper jsonMapper,
             SseCompatProperties sseProps,
             McpServerProperties serverProperties,
@@ -102,7 +102,7 @@ public class SseCompatibilityConfig {
     }
 
     @Bean
-    RouterFunction<ServerResponse> sseMcpRouterFunction(SseServerHolder holder) {
+    public RouterFunction<ServerResponse> sseMcpRouterFunction(SseServerHolder holder) {
         return holder.transport().getRouterFunction();
     }
 }

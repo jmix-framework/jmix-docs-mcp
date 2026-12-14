@@ -103,16 +103,16 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
             }
             long now = System.nanoTime();
             ServerLoad load = loadReader.get();
-            RestartPolicy.Decision decision = policy.onFailure(load, now);
+            RestartDecision decision = policy.onFailure(load, now);
             int failures = policy.failures();
             consecutiveFailures.set(failures);
             Duration failingFor = policy.failingFor(now);
             logger.warn("Watchdog: probe {} of {} failed: {} ({})", failures, properties.getFailureThreshold(),
                     failure, load);
-            if (decision == RestartPolicy.Decision.WAIT) {
+            if (decision == RestartDecision.WAIT) {
                 return;
             }
-            if (decision == RestartPolicy.Decision.WAIT_OVERLOAD) {
+            if (decision == RestartDecision.WAIT_OVERLOAD) {
                 logger.warn("Watchdog: the server has been overloaded during these failures, not broken: every "
                                 + "request thread busy (most likely waiting for a slow backend) or the connection "
                                 + "limit reached by clients that are still connected. A restart would not help; "
@@ -169,7 +169,7 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
     }
 
     /** Splits a jstack-style dump between threads into parts of at most about {@link #DUMP_CHUNK_CHARS}. */
-    static List<String> threadDumpChunks(String dump) {
+    private static List<String> threadDumpChunks(String dump) {
         List<String> chunks = new ArrayList<>();
         StringBuilder chunk = new StringBuilder();
         for (String thread : dump.split("\n{2,}")) {

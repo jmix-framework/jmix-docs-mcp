@@ -65,7 +65,7 @@ public class LastEventIdFilter extends OncePerRequestFilter {
 
     private static final class WithoutLastEventId extends HttpServletRequestWrapper {
 
-        WithoutLastEventId(HttpServletRequest request) {
+        private WithoutLastEventId(HttpServletRequest request) {
             super(request);
         }
 

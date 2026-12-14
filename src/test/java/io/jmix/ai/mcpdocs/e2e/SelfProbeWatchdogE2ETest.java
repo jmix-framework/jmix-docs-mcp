@@ -2,7 +2,12 @@ package io.jmix.ai.mcpdocs.e2e;
 
 import io.jmix.ai.mcpdocs.watchdog.ProcessTerminator;
 import io.jmix.ai.mcpdocs.watchdog.SelfProbeWatchdog;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -11,6 +16,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -55,7 +61,30 @@ class SelfProbeWatchdogE2ETest extends BaseE2ETest {
             socket.close();
         }
 
-        verify(terminator, timeout(10_000)).terminate(any());
+        ArgumentCaptor<Runnable> diagnostics = ArgumentCaptor.forClass(Runnable.class);
+        verify(terminator, timeout(10_000)).terminate(diagnostics.capture());
+
+        // The diagnostics log the reason and the thread dump in parts small enough for Loki (256 KB per line)
+        List<ILoggingEvent> logged = logsOf(SelfProbeWatchdog.class, diagnostics.getValue());
+        assertThat(logged.getFirst().getFormattedMessage()).contains("Exiting with code 2").contains("Thread dump follows");
+        List<String> parts = logged.stream().skip(1).map(ILoggingEvent::getFormattedMessage).toList();
+        assertThat(parts).isNotEmpty().allSatisfy(part ->
+                assertThat(part).startsWith("Watchdog: thread dump part ").hasSizeLessThan(128 * 1024));
+        assertThat(String.join("", parts)).contains("\"mcp-watchdog\"");
+    }
+
+    /** Runs {@code action} and returns what it logged through {@code loggerOf}'s logger. */
+    private static List<ILoggingEvent> logsOf(Class<?> loggerOf, Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(loggerOf);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list;
     }
 
     /** Reads the status line, so that the stream is open before the client leaves. */
