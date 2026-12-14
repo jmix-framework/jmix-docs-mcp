@@ -193,6 +193,10 @@ public class McpTestClient implements AutoCloseable {
         });
     }
 
+    public String getSessionId() {
+        return sessionId;
+    }
+
     public String getClientIp() {
         return "127.0.0.1";
     }
