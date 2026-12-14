@@ -5,80 +5,62 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
+import static io.jmix.ai.mcpdocs.config.SettingChecks.requirePositive;
+
 /**
- * Request rate limits, token budgets and input limits, per client IP and global. The defaults are the production
- * values; tests override them in {@code application-test.properties}.
+ * Request limits, token budgets and query limits ({@code rate-limit.*}). The defaults are the production values; tests
+ * override them in {@code application-test.properties}. Every value must be positive, which is checked at startup.
  */
 @Component
 @ConfigurationProperties(prefix = "rate-limit")
 public class RateLimitProperties {
 
-    private IpLimit ip = new IpLimit();
-    private GlobalLimit global = new GlobalLimit();
-    private Cache cache = new Cache();
-    private TokenLimit tokens = new TokenLimit();
-    private InputValidation input = new InputValidation();
+    /** Requests per client IP: 300 an hour, all of which may come in one burst. */
+    private final RequestRate ip = new RequestRate("rate-limit.ip", 300, Duration.ofHours(1));
+    /** Requests of all clients together: 800 a minute. */
+    private final RequestRate global = new RequestRate("rate-limit.global", 800, Duration.ofMinutes(1));
+    private final Tokens tokens = new Tokens();
+    private final Input input = new Input();
+    private final Cache cache = new Cache();
 
-    public IpLimit getIp() {
+    public RequestRate getIp() {
         return ip;
     }
 
-    public void setIp(IpLimit ip) {
-        this.ip = ip;
-    }
-
-    public GlobalLimit getGlobal() {
+    public RequestRate getGlobal() {
         return global;
     }
 
-    public void setGlobal(GlobalLimit global) {
-        this.global = global;
+    public Tokens getTokens() {
+        return tokens;
+    }
+
+    public Input getInput() {
+        return input;
     }
 
     public Cache getCache() {
         return cache;
     }
 
-    public void setCache(Cache cache) {
-        this.cache = cache;
-    }
+    /** Up to {@code capacity} requests; all of them come back at once every {@code refill-duration}. */
+    public static class RequestRate {
+        private final String prefix;
+        private int capacity;
+        private Duration refillDuration;
 
-    public TokenLimit getTokens() {
-        return tokens;
-    }
-
-    public void setTokens(TokenLimit tokens) {
-        this.tokens = tokens;
-    }
-
-    public InputValidation getInput() {
-        return input;
-    }
-
-    public void setInput(InputValidation input) {
-        this.input = input;
-    }
-
-    /** Requests per client IP: 300 an hour, all of which may come in one burst. */
-    public static class IpLimit {
-        private int capacity = 300;
-        private int refillTokens = 300;
-        private Duration refillDuration = Duration.ofHours(1);
+        RequestRate(String prefix, int capacity, Duration refillDuration) {
+            this.prefix = prefix;
+            this.capacity = capacity;
+            this.refillDuration = refillDuration;
+        }
 
         public int getCapacity() {
             return capacity;
         }
 
         public void setCapacity(int capacity) {
-            this.capacity = capacity;
-        }
-
-        public int getRefillTokens() {
-            return refillTokens;
-        }
-
-        public void setRefillTokens(int refillTokens) {
-            this.refillTokens = refillTokens;
+            this.capacity = requirePositive(capacity, prefix + ".capacity");
         }
 
         public Duration getRefillDuration() {
@@ -86,146 +68,65 @@ public class RateLimitProperties {
         }
 
         public void setRefillDuration(Duration refillDuration) {
-            this.refillDuration = refillDuration;
+            this.refillDuration = requirePositive(refillDuration, prefix + ".refill-duration");
         }
     }
 
-    /** Requests of all clients together: 800 a minute. */
-    public static class GlobalLimit {
-        private int capacity = 800;
-        private int refillTokens = 800;
-        private Duration refillDuration = Duration.ofMinutes(1);
+    /** Estimated query tokens per minute, hour and day; each window refills gradually over its length. */
+    public static class TokenWindows {
+        private final String prefix;
+        private int perMinute;
+        private int perHour;
+        private int perDay;
 
-        public int getCapacity() {
-            return capacity;
+        TokenWindows(String prefix, int perMinute, int perHour, int perDay) {
+            this.prefix = prefix;
+            this.perMinute = perMinute;
+            this.perHour = perHour;
+            this.perDay = perDay;
         }
 
-        public void setCapacity(int capacity) {
-            this.capacity = capacity;
+        public int getPerMinute() {
+            return perMinute;
         }
 
-        public int getRefillTokens() {
-            return refillTokens;
+        public void setPerMinute(int perMinute) {
+            this.perMinute = requirePositive(perMinute, prefix + ".per-minute");
         }
 
-        public void setRefillTokens(int refillTokens) {
-            this.refillTokens = refillTokens;
+        public int getPerHour() {
+            return perHour;
         }
 
-        public Duration getRefillDuration() {
-            return refillDuration;
+        public void setPerHour(int perHour) {
+            this.perHour = requirePositive(perHour, prefix + ".per-hour");
         }
 
-        public void setRefillDuration(Duration refillDuration) {
-            this.refillDuration = refillDuration;
-        }
-    }
-
-    /** Per-IP buckets kept in memory; an IP unseen for the expire duration starts afresh. */
-    public static class Cache {
-        private int maxSize = 10000;
-        private Duration expireDuration = Duration.ofHours(1);
-
-        public int getMaxSize() {
-            return maxSize;
+        public int getPerDay() {
+            return perDay;
         }
 
-        public void setMaxSize(int maxSize) {
-            this.maxSize = maxSize;
-        }
-
-        public Duration getExpireDuration() {
-            return expireDuration;
-        }
-
-        public void setExpireDuration(Duration expireDuration) {
-            this.expireDuration = expireDuration;
+        public void setPerDay(int perDay) {
+            this.perDay = requirePositive(perDay, prefix + ".per-day");
         }
     }
 
-    /** Budgets of estimated query tokens per minute, hour and day. */
-    public static class TokenLimit {
-        private IpTokenLimit ip = new IpTokenLimit();
-        private GlobalTokenLimit global = new GlobalTokenLimit();
+    /** Token budgets per client IP and of all clients together. */
+    public static class Tokens {
+        private final TokenWindows ip = new TokenWindows("rate-limit.tokens.ip", 20_000, 100_000, 500_000);
+        private final TokenWindows global = new TokenWindows("rate-limit.tokens.global", 40_000, 400_000, 4_000_000);
 
-        public IpTokenLimit getIp() {
+        public TokenWindows getIp() {
             return ip;
         }
 
-        public void setIp(IpTokenLimit ip) {
-            this.ip = ip;
-        }
-
-        public GlobalTokenLimit getGlobal() {
+        public TokenWindows getGlobal() {
             return global;
-        }
-
-        public void setGlobal(GlobalTokenLimit global) {
-            this.global = global;
-        }
-
-        public static class IpTokenLimit {
-            private int perMinute = 20_000;
-            private int perHour = 100_000;
-            private int perDay = 500_000;
-
-            public int getPerMinute() {
-                return perMinute;
-            }
-
-            public void setPerMinute(int perMinute) {
-                this.perMinute = perMinute;
-            }
-
-            public int getPerHour() {
-                return perHour;
-            }
-
-            public void setPerHour(int perHour) {
-                this.perHour = perHour;
-            }
-
-            public int getPerDay() {
-                return perDay;
-            }
-
-            public void setPerDay(int perDay) {
-                this.perDay = perDay;
-            }
-        }
-
-        public static class GlobalTokenLimit {
-            private int perMinute = 40_000;
-            private int perHour = 400_000;
-            private int perDay = 4_000_000;
-
-            public int getPerMinute() {
-                return perMinute;
-            }
-
-            public void setPerMinute(int perMinute) {
-                this.perMinute = perMinute;
-            }
-
-            public int getPerHour() {
-                return perHour;
-            }
-
-            public void setPerHour(int perHour) {
-                this.perHour = perHour;
-            }
-
-            public int getPerDay() {
-                return perDay;
-            }
-
-            public void setPerDay(int perDay) {
-                this.perDay = perDay;
-            }
         }
     }
 
-    public static class InputValidation {
+    /** The largest query accepted. */
+    public static class Input {
         private int maxQueryLength = 10_000;
         private int maxEstimatedInputTokens = 2_000;
 
@@ -234,7 +135,7 @@ public class RateLimitProperties {
         }
 
         public void setMaxQueryLength(int maxQueryLength) {
-            this.maxQueryLength = maxQueryLength;
+            this.maxQueryLength = requirePositive(maxQueryLength, "rate-limit.input.max-query-length");
         }
 
         public int getMaxEstimatedInputTokens() {
@@ -242,7 +143,33 @@ public class RateLimitProperties {
         }
 
         public void setMaxEstimatedInputTokens(int maxEstimatedInputTokens) {
-            this.maxEstimatedInputTokens = maxEstimatedInputTokens;
+            this.maxEstimatedInputTokens = requirePositive(maxEstimatedInputTokens,
+                    "rate-limit.input.max-estimated-input-tokens");
+        }
+    }
+
+    /**
+     * The client IPs whose limits are kept in memory. A client unseen for {@code expire-duration} is forgotten and
+     * starts again with full limits, its daily token budget included; at most {@code max-size} clients are kept.
+     */
+    public static class Cache {
+        private int maxSize = 10_000;
+        private Duration expireDuration = Duration.ofHours(1);
+
+        public int getMaxSize() {
+            return maxSize;
+        }
+
+        public void setMaxSize(int maxSize) {
+            this.maxSize = requirePositive(maxSize, "rate-limit.cache.max-size");
+        }
+
+        public Duration getExpireDuration() {
+            return expireDuration;
+        }
+
+        public void setExpireDuration(Duration expireDuration) {
+            this.expireDuration = requirePositive(expireDuration, "rate-limit.cache.expire-duration");
         }
     }
 }

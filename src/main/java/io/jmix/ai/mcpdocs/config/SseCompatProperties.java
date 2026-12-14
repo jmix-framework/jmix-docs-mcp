@@ -50,6 +50,6 @@ public class SseCompatProperties {
 
     public void setKeepAliveInterval(Duration keepAliveInterval) {
         this.keepAliveInterval = keepAliveInterval == null ? null
-                : DurationSettings.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
+                : SettingChecks.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
     }
 }

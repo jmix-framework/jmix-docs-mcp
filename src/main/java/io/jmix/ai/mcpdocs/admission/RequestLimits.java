@@ -6,7 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.Optional;
 
 /** Request limits: one request per tool call, per client IP and for all clients together. */
@@ -18,11 +17,11 @@ public class RequestLimits {
     private final TwoLevelLimiter limiter;
 
     public RequestLimits(RateLimitProperties properties) {
-        RateLimitProperties.IpLimit ip = properties.getIp();
-        RateLimitProperties.GlobalLimit global = properties.getGlobal();
+        RateLimitProperties.RequestRate ip = properties.getIp();
+        RateLimitProperties.RequestRate global = properties.getGlobal();
         this.limiter = new TwoLevelLimiter(
-                () -> bucket(ip.getCapacity(), ip.getRefillTokens(), ip.getRefillDuration()),
-                bucket(global.getCapacity(), global.getRefillTokens(), global.getRefillDuration()),
+                () -> bucket(ip),
+                bucket(global),
                 properties.getCache().getMaxSize(), properties.getCache().getExpireDuration());
         logger.info("Request limits: {} per {} per IP, {} per {} in all",
                 ip.getCapacity(), ip.getRefillDuration(), global.getCapacity(), global.getRefillDuration());
@@ -33,12 +32,12 @@ public class RequestLimits {
         return limiter.tryConsume(ip, 1);
     }
 
-    /** {@code refillTokens} are added at once every {@code refillDuration}, up to {@code capacity}. */
-    private static Bucket bucket(int capacity, int refillTokens, Duration refillDuration) {
+    /** All {@code capacity} requests come back at once every {@code refillDuration}. */
+    private static Bucket bucket(RateLimitProperties.RequestRate rate) {
         return Bucket.builder()
                 .addLimit(Bandwidth.builder()
-                        .capacity(capacity)
-                        .refillIntervally(refillTokens, refillDuration)
+                        .capacity(rate.getCapacity())
+                        .refillIntervally(rate.getCapacity(), rate.getRefillDuration())
                         .build())
                 .build();
     }

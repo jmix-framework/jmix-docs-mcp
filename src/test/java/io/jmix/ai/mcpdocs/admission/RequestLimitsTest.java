@@ -13,10 +13,8 @@ class RequestLimitsTest {
         RateLimitProperties properties = new RateLimitProperties();
         // one request an hour per client; the global limit has room for one and refills fast
         properties.getIp().setCapacity(1);
-        properties.getIp().setRefillTokens(1);
         properties.getIp().setRefillDuration(Duration.ofHours(1));
         properties.getGlobal().setCapacity(1);
-        properties.getGlobal().setRefillTokens(1);
         properties.getGlobal().setRefillDuration(Duration.ofMillis(200));
         RequestLimits limits = new RequestLimits(properties);
 
@@ -33,7 +31,6 @@ class RequestLimitsTest {
     void aClientOverItsLimitIsRefusedByItsOwnLimit() {
         RateLimitProperties properties = new RateLimitProperties();
         properties.getIp().setCapacity(2);
-        properties.getIp().setRefillTokens(2);
         RequestLimits limits = new RequestLimits(properties);
 
         assertThat(limits.tryConsume("10.0.0.3")).isEmpty();

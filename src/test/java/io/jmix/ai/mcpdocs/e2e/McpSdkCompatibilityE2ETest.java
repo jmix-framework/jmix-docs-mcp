@@ -28,9 +28,7 @@ import static org.mockito.Mockito.verify;
 // that the tests in this class cannot run into each other's usage
 @TestPropertySource(properties = {
         "rate-limit.ip.capacity=1000",
-        "rate-limit.ip.refill-tokens=1000",
         "rate-limit.global.capacity=1000",
-        "rate-limit.global.refill-tokens=1000",
         "rate-limit.tokens.ip.per-minute=1000000",
         "rate-limit.tokens.ip.per-hour=1000000",
         "rate-limit.tokens.ip.per-day=1000000",

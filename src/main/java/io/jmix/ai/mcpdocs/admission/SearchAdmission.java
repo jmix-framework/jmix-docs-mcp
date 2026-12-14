@@ -23,7 +23,7 @@ public class SearchAdmission {
 
     private final RequestLimits requestLimits;
     private final TokenBudgets tokenBudgets;
-    private final RateLimitProperties.InputValidation input;
+    private final RateLimitProperties.Input input;
 
     public SearchAdmission(RequestLimits requestLimits, TokenBudgets tokenBudgets, RateLimitProperties properties) {
         this.requestLimits = requestLimits;
