@@ -1,6 +1,5 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
@@ -13,7 +12,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -36,58 +34,52 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 class LastEventIdReconnectE2ETest extends BaseE2ETest {
 
-    private final HttpClient httpClient = HttpClient.newHttpClient();
+    private static final String LIST_TOOLS = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
 
     @Test
     void listeningStreamReconnectGetsPingedListeningStream() throws Exception {
-        try (McpTestClient client = newTestClient()) {
-            client.connect();
+        String session = rawSession();
 
-            // Events on the listening stream have ids of the form <stream id>_<uuid>
-            String lastEventId = UUID.randomUUID() + "_" + UUID.randomUUID();
-            // Without the filter the server sends no response headers at all
-            HttpResponse<InputStream> response = openStream(client.getSessionId(), lastEventId)
-                    .get(5, TimeUnit.SECONDS);
-            assertThat(response.statusCode()).isEqualTo(200);
+        // Events on the listening stream have ids of the form <stream id>_<uuid>
+        String lastEventId = UUID.randomUUID() + "_" + UUID.randomUUID();
+        // Without the filter the server sends no response headers at all
+        HttpResponse<InputStream> response = openStream(session, lastEventId).get(5, TimeUnit.SECONDS);
+        assertThat(response.statusCode()).isEqualTo(200);
 
-            try (BufferedReader body = reader(response)) {
-                assertThat(nextPing(body)).startsWith("data:");
-            }
-            assertThat(client.listTools().hasResult()).isTrue();
+        try (BufferedReader body = reader(response)) {
+            assertThat(nextPing(body)).startsWith("data:");
         }
+        assertThat(rawPost(session, LIST_TOOLS).statusCode()).isEqualTo(200);
     }
 
     @Test
     void postStreamResumeGets204AndKeepsListeningStream() throws Exception {
-        try (McpTestClient client = newTestClient()) {
-            client.connect();
+        String session = rawSession();
 
-            HttpResponse<InputStream> listening = openStream(client.getSessionId(), null).get(5, TimeUnit.SECONDS);
-            try (BufferedReader listeningBody = reader(listening)) {
-                nextPing(listeningBody);
+        HttpResponse<InputStream> listening = openStream(session, null).get(5, TimeUnit.SECONDS);
+        try (BufferedReader listeningBody = reader(listening)) {
+            nextPing(listeningBody);
 
-                // A POST response is sent with the session id as its event id
-                HttpResponse<InputStream> resume = openStream(client.getSessionId(), client.getSessionId())
-                        .get(5, TimeUnit.SECONDS);
-                resume.body().close();
-                assertThat(resume.statusCode()).isEqualTo(204);
+            // A POST response is sent with the session id as its event id
+            HttpResponse<InputStream> resume = openStream(session, session).get(5, TimeUnit.SECONDS);
+            resume.body().close();
+            assertThat(resume.statusCode()).isEqualTo(204);
 
-                // The listening stream was not replaced: it still receives pings
-                assertThat(nextPing(listeningBody)).startsWith("data:");
-            }
-            assertThat(client.listTools().hasResult()).isTrue();
+            // The listening stream was not replaced: it still receives pings
+            assertThat(nextPing(listeningBody)).startsWith("data:");
         }
+        assertThat(rawPost(session, LIST_TOOLS).statusCode()).isEqualTo(200);
     }
 
     private CompletableFuture<HttpResponse<InputStream>> openStream(String sessionId, String lastEventId) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/mcp"))
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl() + "/mcp"))
                 .header("Accept", "text/event-stream")
                 .header("Mcp-Session-Id", sessionId)
                 .GET();
         if (lastEventId != null) {
             request.header("Last-Event-ID", lastEventId);
         }
-        return httpClient.sendAsync(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+        return HTTP.sendAsync(request.build(), HttpResponse.BodyHandlers.ofInputStream());
     }
 
     private static BufferedReader reader(HttpResponse<InputStream> response) {

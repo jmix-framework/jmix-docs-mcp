@@ -1,7 +1,6 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
-import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
+import io.modelcontextprotocol.client.McpSyncClient;
 import io.jmix.ai.mcpdocs.watchdog.ProcessTerminator;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,7 +11,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -47,27 +45,16 @@ class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
 
     @Test
     void waitsForGraceWhileAllThreadsAreBusy() throws Exception {
-        List<McpTestClient> clients = new ArrayList<>();
-        for (int i = 0; i < 2; i++) {
-            McpTestClient client = newTestClient();
-            client.connect();
-            clients.add(client);
-        }
-        when(searchService.search(anyString(), any())).thenAnswer(invocation -> {
+        List<McpSyncClient> clients = List.of(streamableClient(), streamableClient());
+        when(backend.search(anyString(), any())).thenAnswer(invocation -> {
             Thread.sleep(10_000); // a hung backend
-            return MockMcpResponseProvider.JMIX_DOCS_SEARCH_RESPONSE;
+            return SEARCH_RESULT;
         });
 
         // Both request threads now wait for the backend
         List<CompletableFuture<?>> calls = new ArrayList<>();
-        for (McpTestClient client : clients) {
-            calls.add(CompletableFuture.runAsync(() -> {
-                try {
-                    client.callTool("search-jmix-docs", Map.of("queryText", "entity"));
-                } catch (Exception e) {
-                    // the call outcome does not matter here
-                }
-            }));
+        for (McpSyncClient client : clients) {
+            calls.add(CompletableFuture.runAsync(() -> search(client, "entity")));
         }
         try {
             // Probes fail from about 0.7s on; past the threshold, but within the 3s grace
@@ -78,7 +65,7 @@ class WatchdogBusyThreadsE2ETest extends BaseE2ETest {
             verify(terminator, timeout(6_000)).terminate(any());
         } finally {
             CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).join();
-            clients.forEach(McpTestClient::close);
+            clients.forEach(McpSyncClient::close);
         }
     }
 }

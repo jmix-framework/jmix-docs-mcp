@@ -1,8 +1,10 @@
 package io.jmix.ai.mcpdocs.e2e;
 
 import com.sun.net.httpserver.HttpServer;
-import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
-import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpSchema;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.search.Search;
 import org.junit.jupiter.api.AfterAll;
@@ -69,13 +71,14 @@ class BackendFailureVisibilityE2ETest {
 
     @Test
     void eachToolCallIsCountedOnceUnderItsOutcome() throws Exception {
-        try (McpTestClient client = new McpTestClient("http://localhost:" + port)) {
-            client.connect();
+        try (McpSyncClient client = McpClient.sync(
+                HttpClientStreamableHttpTransport.builder("http://localhost:" + port).endpoint("/mcp").build()).build()) {
+            client.initialize();
 
-            assertThat(searchWith(client, Reply.of(200, RESULT), "success").hasToolError()).isFalse();
+            assertThat(text(searchWith(client, Reply.of(200, RESULT), "success"))).isEqualTo(RESULT);
 
-            assertThat(searchWith(client, Reply.of(400, "{\"status\":400,\"message\":\"Unknown Jmix version: 9\"}"),
-                    "backend_rejected").getTextContent()).contains("Unknown Jmix version: 9");
+            assertThat(text(searchWith(client, Reply.of(400, "{\"status\":400,\"message\":\"Unknown Jmix version: 9\"}"),
+                    "backend_rejected"))).contains("Unknown Jmix version: 9");
 
             // A wrong backend URL is the backend's problem, not the client's
             searchWith(client, Reply.of(404, "{\"status\":404}"), "backend_error");
@@ -84,19 +87,19 @@ class BackendFailureVisibilityE2ETest {
             searchWith(client, Reply.of(200, ""), "backend_error");
             searchWith(client, Reply.of(200, "<html>maintenance</html>"), "backend_error");
 
-            McpResponse.ToolCallResponse serverError = searchWith(client,
+            McpSchema.CallToolResult serverError = searchWith(client,
                     Reply.of(503, "{\"status\":503,\"detail\":\"pool exhausted at Db.java:42\"}"), "backend_error");
-            assertThat(serverError.getTextContent())
+            assertThat(text(serverError))
                     .contains("backend failed (HTTP 503")
                     .doesNotContain("rejected", "Db.java");
 
-            McpResponse.ToolCallResponse slow = searchWith(client, new Reply(200, RESULT, 3_000, null),
+            McpSchema.CallToolResult slow = searchWith(client, new Reply(200, RESULT, 3_000, null),
                     "backend_unreachable");
-            assertThat(slow.getTextContent()).contains("did not answer in time");
+            assertThat(text(slow)).contains("did not answer in time");
 
             backend.stop(0);
-            McpResponse.ToolCallResponse down = searchWith(client, Reply.of(200, RESULT), "backend_unreachable");
-            assertThat(down.getTextContent())
+            McpSchema.CallToolResult down = searchWith(client, Reply.of(200, RESULT), "backend_unreachable");
+            assertThat(text(down))
                     .contains("backend is unavailable")
                     .doesNotContain("127.0.0.1");
         }
@@ -106,18 +109,22 @@ class BackendFailureVisibilityE2ETest {
     }
 
     /** Calls the tool with the given backend reply and checks that exactly that outcome was counted, once. */
-    private McpResponse.ToolCallResponse searchWith(McpTestClient client, Reply backendReply, String outcome)
-            throws Exception {
+    private McpSchema.CallToolResult searchWith(McpSyncClient client, Reply backendReply, String outcome) {
         reply.set(backendReply);
         long totalBefore = toolCalls(null);
         long outcomeBefore = toolCalls(outcome);
 
-        McpResponse.ToolCallResponse response = client.callTool("search-jmix-docs", Map.of("queryText", "entity"));
+        McpSchema.CallToolResult response = client.callTool(
+                new McpSchema.CallToolRequest("search-jmix-docs", Map.of("queryText", "entity")));
 
         assertThat(toolCalls(outcome) - outcomeBefore).as("calls counted as %s", outcome).isEqualTo(1);
         assertThat(toolCalls(null) - totalBefore).as("calls counted in total").isEqualTo(1);
-        assertThat(response.hasToolError()).isEqualTo(!"success".equals(outcome));
+        assertThat(response.isError()).isEqualTo(!"success".equals(outcome));
         return response;
+    }
+
+    private static String text(McpSchema.CallToolResult result) {
+        return ((McpSchema.TextContent) result.content().getFirst()).text();
     }
 
     private long toolCalls(String outcome) {

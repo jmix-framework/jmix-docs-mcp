@@ -1,30 +1,25 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.ArgumentMatchers.anyString;
-import java.util.Optional;
-import java.time.Duration;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
 import io.jmix.ai.mcpdocs.admission.LimitRejection;
 import io.jmix.ai.mcpdocs.admission.RequestLimits;
-import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
-import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
-import java.util.Map;
+import java.time.Duration;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
-/**
- * E2E tests for request-based rate limiting.
- * Tests request rate limiting (SearchAdmission, RequestLimits) with real HTTP requests.
- */
+/** Request limits on real HTTP calls; the test profile allows 3 requests per 5 seconds per client. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @ActiveProfiles("test")
@@ -34,117 +29,47 @@ class RateLimitE2ETest extends BaseE2ETest {
     private RequestLimits requestLimits;
 
     @Test
-    void testRequestsWithinLimitAreAccepted() throws Exception {
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Query " + i)
-                .call();
+    void theFourthRequestOfAClientIsRefusedOnAnyConnection() {
+        try (McpSyncClient client = streamableClient()) {
+            for (int i = 0; i < 3; i++) {
+                assertThat(search(client, "Query " + i).isError()).isFalse();
+            }
+        }
+        try (McpSyncClient client = streamableClient()) {
+            McpSchema.CallToolResult refused = search(client, "Query 4");
 
-        assertThat(result.successfulCalls()).isEqualTo(3);
-        assertThat(result.allSucceeded()).isTrue();
+            assertThat(refused.isError()).isTrue();
+            assertThat(text(refused)).matches("Rate limit exceeded \\(per-client limit\\)\\. Retry after [1-5]s");
+        }
     }
 
     @Test
-    void testExceedingPerIpLimitIsRejected() throws Exception {
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(5)
-                .withQuery(i -> "Query " + i)
-                .call();
-
-        assertThat(result.successfulCalls()).isEqualTo(3);
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.firstFailureIndex()).isEqualTo(3);
-    }
-
-    @Test
-    void testGlobalRateLimitIsEnforced() throws Exception {
+    void aGlobalRefusalSaysSo() {
         doReturn(Optional.of(new LimitRejection(false, Duration.ofSeconds(42)))).when(requestLimits).tryConsume(anyString());
 
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "Should hit global limit")
-                .call();
-
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
+        try (McpSyncClient client = streamableClient()) {
+            assertThat(text(search(client, "Jmix"))).isEqualTo("Rate limit exceeded (global limit). Retry after 42s");
+        }
     }
 
     @Test
-    void testEachRequestUsesOneRequestToken() throws Exception {
-        assertThat(SequentialMcpCaller.of(newTestClient()).iterate(1).withQuery(i -> "Test").call().allSucceeded())
-                .isTrue();
+    void theLimitRefillsAfterItsDuration() throws Exception {
+        try (McpSyncClient client = streamableClient()) {
+            for (int i = 0; i < 3; i++) {
+                search(client, "Query " + i);
+            }
+            assertThat(search(client, "Refused").isError()).isTrue();
 
-        // 3 requests per client: after one, exactly two more pass
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Test " + i)
-                .call();
+            Thread.sleep(6_000);
 
-        assertThat(result.successfulCalls()).isEqualTo(2);
-        assertThat(result.hitRateLimit()).isTrue();
+            assertThat(search(client, "After refill").isError()).isFalse();
+        }
     }
 
     @Test
-    void testRateLimitResetAfterTimeout() throws Exception {
-        // Exhaust limit
-        SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Initial " + i)
-                .call();
-
-        // The client's limit is used up
-        assertThat(requestLimits.tryConsume("127.0.0.1")).map(LimitRejection::perClient).contains(true);
-
-        // Wait for refill (5 seconds from test profile)
-        Thread.sleep(6000);
-
-        // Should be able to make requests again
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "After refill")
-                .call();
-
-        assertThat(result.allSucceeded())
-                .isTrue();
-    }
-
-    @Test
-    void testRateLimitWithLargePayload() throws Exception {
-        // Large payload still counts as single request (but stays within token budget)
-        // Query size: 300 chars = ~75 tokens, within per-IP limit of 100 tokens/min
-        String largeQuery = "x".repeat(300);
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> largeQuery + " " + i)
-                .call();
-
-        assertThat(result.allSucceeded()).isTrue();
-    }
-
-    @Test
-    void testRateLimitPersistsAcrossConnections() throws Exception {
-        // First connection exhausts limit
-        SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "First connection " + i)
-                .call();
-
-        // Second connection (same IP) should still be blocked
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "Second connection")
-                .call();
-
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
-    }
-
-    @Test
-    void legacySseCallsAreChargedToTheClientIp() throws Exception {
-        try (McpSseTestClient client = newSseTestClient()) {
-            client.connect();
-            client.callTool("search-jmix-docs", Map.of("queryText", "Jmix"));
+    void legacySseCallsAreChargedToTheClientIp() {
+        try (McpSyncClient client = sseClient()) {
+            search(client, "Jmix");
         }
 
         // the test clients connect from 127.0.0.1; a call handled off the request thread would be charged to "unknown"
