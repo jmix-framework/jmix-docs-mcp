@@ -5,6 +5,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
+/**
+ * Request rate limits, token budgets and input limits, per client IP and global. The defaults are the production
+ * values; tests override them in {@code application-test.properties}.
+ */
 @Component
 @ConfigurationProperties(prefix = "rate-limit")
 public class RateLimitProperties {
@@ -55,9 +59,10 @@ public class RateLimitProperties {
         this.input = input;
     }
 
+    /** Requests per client IP: 300 an hour, all of which may come in one burst. */
     public static class IpLimit {
-        private int capacity = 30;
-        private int refillTokens = 30;
+        private int capacity = 300;
+        private int refillTokens = 300;
         private Duration refillDuration = Duration.ofHours(1);
 
         public int getCapacity() {
@@ -85,9 +90,10 @@ public class RateLimitProperties {
         }
     }
 
+    /** Requests of all clients together: 800 a minute. */
     public static class GlobalLimit {
-        private int capacity = 200;
-        private int refillTokens = 200;
+        private int capacity = 800;
+        private int refillTokens = 800;
         private Duration refillDuration = Duration.ofMinutes(1);
 
         public int getCapacity() {
@@ -115,6 +121,7 @@ public class RateLimitProperties {
         }
     }
 
+    /** Per-IP buckets kept in memory; an IP unseen for the expire duration starts afresh. */
     public static class Cache {
         private int maxSize = 10000;
         private Duration expireDuration = Duration.ofHours(1);
@@ -136,6 +143,7 @@ public class RateLimitProperties {
         }
     }
 
+    /** Budgets of estimated query tokens per minute, hour and day. */
     public static class TokenLimit {
         private IpTokenLimit ip = new IpTokenLimit();
         private GlobalTokenLimit global = new GlobalTokenLimit();
@@ -157,9 +165,9 @@ public class RateLimitProperties {
         }
 
         public static class IpTokenLimit {
-            private int perMinute = 50;
-            private int perHour = 1000;
-            private int perDay = 10000;
+            private int perMinute = 20_000;
+            private int perHour = 100_000;
+            private int perDay = 500_000;
 
             public int getPerMinute() {
                 return perMinute;
@@ -187,9 +195,9 @@ public class RateLimitProperties {
         }
 
         public static class GlobalTokenLimit {
-            private int perMinute = 500;
-            private int perHour = 10000;
-            private int perDay = 100000;
+            private int perMinute = 40_000;
+            private int perHour = 400_000;
+            private int perDay = 4_000_000;
 
             public int getPerMinute() {
                 return perMinute;
@@ -218,8 +226,8 @@ public class RateLimitProperties {
     }
 
     public static class InputValidation {
-        private int maxQueryLength = 2000;
-        private int maxEstimatedInputTokens = 500;
+        private int maxQueryLength = 10_000;
+        private int maxEstimatedInputTokens = 2_000;
 
         public int getMaxQueryLength() {
             return maxQueryLength;

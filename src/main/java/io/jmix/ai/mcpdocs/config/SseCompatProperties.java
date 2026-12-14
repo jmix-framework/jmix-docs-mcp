@@ -4,10 +4,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 
+/** The legacy SSE transport, kept for clients that do not support Streamable HTTP. */
 @ConfigurationProperties(prefix = "mcp.server.sse-compat")
 public class SseCompatProperties {
 
-    private boolean enabled = false;
+    private boolean enabled = true;
     private String sseEndpoint = "/sse";
     private String messageEndpoint = "/message";
     /**
@@ -47,7 +48,7 @@ public class SseCompatProperties {
     }
 
     public void setKeepAliveInterval(Duration keepAliveInterval) {
-        McpKeepAliveValidator.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
-        this.keepAliveInterval = keepAliveInterval;
+        this.keepAliveInterval = keepAliveInterval == null ? null
+                : DurationSettings.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
     }
 }
