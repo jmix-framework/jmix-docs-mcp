@@ -1,7 +1,8 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.BackendRequestException;
-import io.jmix.ai.mcpdocs.service.SearchOptions;
+import io.jmix.ai.mcpdocs.search.BackendFailure;
+import io.jmix.ai.mcpdocs.search.SearchOutcome;
+import io.jmix.ai.mcpdocs.search.SearchOptions;
 import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
 import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
 import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
@@ -123,7 +124,7 @@ class McpProtocolE2ETest extends BaseE2ETest {
                     Map.of("queryText", "Jmix DataGrid"));
 
             assertThat(result.hasResult()).isTrue();
-            verify(searchService).search("Jmix DataGrid", SearchOptions.NONE);
+            verify(searchService).search("Jmix DataGrid", new SearchOptions(null, null, null));
         }
     }
 
@@ -145,9 +146,9 @@ class McpProtocolE2ETest extends BaseE2ETest {
     @Test
     void testBackendRejectionIsProxiedAsToolError() throws Exception {
         when(searchService.search(anyString(), any()))
-                .thenThrow(new BackendRequestException(
+                .thenThrow(new BackendFailure(
                         "Jmix docs backend rejected the request (HTTP 400 Bad Request): "
-                                + "Unknown Jmix version: 2.8", 400, null));
+                                + "Unknown Jmix version: 2.8", SearchOutcome.BACKEND_REJECTED, null, null));
 
         McpTestClient client = newTestClient();
 

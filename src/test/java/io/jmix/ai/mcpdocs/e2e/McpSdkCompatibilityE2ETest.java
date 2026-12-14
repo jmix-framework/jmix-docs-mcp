@@ -1,6 +1,6 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.SearchOptions;
+import io.jmix.ai.mcpdocs.search.SearchOptions;
 import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
 import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
 import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;

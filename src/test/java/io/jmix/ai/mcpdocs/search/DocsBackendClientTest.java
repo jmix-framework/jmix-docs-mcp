@@ -1,8 +1,5 @@
-package io.jmix.ai.mcpdocs.unit;
+package io.jmix.ai.mcpdocs.search;
 
-import io.jmix.ai.mcpdocs.service.BackendRequestException;
-import io.jmix.ai.mcpdocs.service.JmixContentSearchService;
-import io.jmix.ai.mcpdocs.service.SearchOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -26,18 +23,20 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
  * endpoint, field names, omission of absent optional parameters and
  * translation of backend error responses into LLM-readable messages.
  */
-class JmixContentSearchServiceTest {
+class DocsBackendClientTest {
+
+    private static final SearchOptions NO_OPTIONS = new SearchOptions(null, null, null);
 
     private static final String SEARCH_URL = "http://backend/api/v2/search";
 
     private MockRestServiceServer server;
-    private JmixContentSearchService service;
+    private DocsBackendClient service;
 
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://backend");
         server = MockRestServiceServer.bindTo(builder).build();
-        service = new JmixContentSearchService(builder.build());
+        service = new DocsBackendClient(builder.build());
     }
 
     @Test
@@ -47,7 +46,7 @@ class JmixContentSearchServiceTest {
                 .andExpect(content().json("{\"query\":\"how to add a button\"}", JsonCompareMode.STRICT))
                 .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
 
-        String result = service.search("how to add a button", SearchOptions.NONE);
+        String result = service.search("how to add a button", NO_OPTIONS);
 
         assertThat(result).isEqualTo("[]");
         server.verify();
@@ -88,7 +87,7 @@ class JmixContentSearchServiceTest {
                                 + "\"detail\":\"Unknown Jmix version: 2.8\",\"instance\":\"/api/v2/search\"}"));
 
         assertThatThrownBy(() -> service.search("q", new SearchOptions("2.8", null, null)))
-                .isInstanceOf(BackendRequestException.class)
+                .isInstanceOf(BackendFailure.class)
                 .hasMessage("Jmix docs backend rejected the request (HTTP 400 Bad Request): "
                         + "Unknown Jmix version: 2.8");
     }
@@ -102,7 +101,7 @@ class JmixContentSearchServiceTest {
                                 + "\"message\":\"Tokens must be between 1 and 100000\",\"path\":\"/api/v2/search\"}"));
 
         assertThatThrownBy(() -> service.search("q", new SearchOptions(null, null, 999_999)))
-                .isInstanceOf(BackendRequestException.class)
+                .isInstanceOf(BackendFailure.class)
                 .hasMessage("Jmix docs backend rejected the request (HTTP 400 Bad Request): "
                         + "Tokens must be between 1 and 100000");
     }
@@ -115,8 +114,8 @@ class JmixContentSearchServiceTest {
                         .body("{\"timestamp\":\"2026-08-26T11:46:38Z\",\"status\":400,"
                                 + "\"error\":\"Bad Request\",\"path\":\"/api/v2/search\"}"));
 
-        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
-                .isInstanceOf(BackendRequestException.class)
+        assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
+                .isInstanceOf(BackendFailure.class)
                 .hasMessage("Jmix docs backend rejected the request (HTTP 400 Bad Request)");
     }
 
@@ -127,10 +126,10 @@ class JmixContentSearchServiceTest {
                         .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                         .body("{\"status\":503,\"detail\":\"connection pool exhausted at DbPool.java:42\"}"));
 
-        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
-                .isInstanceOf(BackendRequestException.class)
+        assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
+                .isInstanceOf(BackendFailure.class)
                 .hasMessage("The Jmix docs backend failed (HTTP 503 Service Unavailable). Try again later.")
-                .satisfies(e -> assertThat(((BackendRequestException) e).getBackendDetail())
+                .satisfies(e -> assertThat(((BackendFailure) e).backendDetail())
                         .contains("connection pool exhausted"));
     }
 
@@ -141,9 +140,9 @@ class JmixContentSearchServiceTest {
                         .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                         .body("{\"status\":422,\"detail\":\"Unknown Jmix version: 9\"}"));
 
-        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
-                .isInstanceOfSatisfying(BackendRequestException.class,
-                        e -> assertThat(e.isRejection()).isTrue())
+        assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
+                .isInstanceOfSatisfying(BackendFailure.class,
+                        e -> assertThat(e.outcome()).isEqualTo(SearchOutcome.BACKEND_REJECTED))
                 .hasMessage("Jmix docs backend rejected the request (HTTP 422 Unprocessable Content): "
                         + "Unknown Jmix version: 9");
     }
@@ -155,9 +154,9 @@ class JmixContentSearchServiceTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .body("{\"status\":404,\"message\":\"No static resource api/v2/search\"}"));
 
-        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
-                .isInstanceOfSatisfying(BackendRequestException.class,
-                        e -> assertThat(e.isRejection()).isFalse())
+        assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
+                .isInstanceOfSatisfying(BackendFailure.class,
+                        e -> assertThat(e.outcome()).isEqualTo(SearchOutcome.BACKEND_ERROR))
                 .hasMessage("The Jmix docs backend failed (HTTP 404 Not Found). Try again later.");
     }
 
@@ -169,10 +168,10 @@ class JmixContentSearchServiceTest {
                         .contentType(MediaType.TEXT_HTML)
                         .body("<html>moved</html>"));
 
-        assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
-                .isInstanceOfSatisfying(BackendRequestException.class, e -> {
-                    assertThat(e.isRejection()).isFalse();
-                    assertThat(e.getBackendDetail()).contains("https://backend/api/v2/search");
+        assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
+                .isInstanceOfSatisfying(BackendFailure.class, e -> {
+                    assertThat(e.outcome()).isEqualTo(SearchOutcome.BACKEND_ERROR);
+                    assertThat(e.backendDetail()).contains("https://backend/api/v2/search");
                 })
                 .hasMessage("The Jmix docs backend failed (HTTP 301 Moved Permanently). Try again later.");
     }
@@ -183,10 +182,10 @@ class JmixContentSearchServiceTest {
             server.reset();
             server.expect(requestTo(SEARCH_URL)).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
 
-            assertThatThrownBy(() -> service.search("q", SearchOptions.NONE))
+            assertThatThrownBy(() -> service.search("q", NO_OPTIONS))
                     .as("body: %s", body)
-                    .isInstanceOfSatisfying(BackendRequestException.class,
-                            e -> assertThat(e.isRejection()).isFalse())
+                    .isInstanceOfSatisfying(BackendFailure.class,
+                            e -> assertThat(e.outcome()).isEqualTo(SearchOutcome.BACKEND_ERROR))
                     .hasMessage("The Jmix docs backend returned an invalid response. Try again later.");
         }
     }

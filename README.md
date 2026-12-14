@@ -13,25 +13,24 @@ The MCP server simply passes the list of snippets back to the LLM as JSON, witho
 sequenceDiagram
     participant U as User
     participant A as Agent / LLM
-    participant MCP as MCP Server (JmixDocsTool)
-    participant Telemetry as McpToolTelemetry
-    participant SearchSvc as JmixContentSearchService
+    participant Tool as MCP Server (JmixDocsTool)
+    participant Admission as McpRequestValidator
+    participant Client as DocsBackendClient
     participant Backend as Jmix AI Backend (/api/v2/search)
     participant VS as Vector Store + Reranker
 
     U->>A: "How to configure Jmix security?"
-    A->>MCP: callTool("search-jmix-docs", queryText [, jmixVersion, maxResults, tokens])
-    MCP->>Telemetry: executeWithTelemetry(context)
-    Telemetry->>SearchSvc: search(queryText, options)
-    SearchSvc->>Backend: POST /api/v2/search {query, jmix_version?, max_results?, tokens?}
+    A->>Tool: callTool("search-jmix-docs", queryText [, jmixVersion, maxResults, tokens])
+    Tool->>Admission: admit(queryText): rate limits, input checks, token budgets
+    Admission-->>Tool: admitted (or the rejection text, returned as an error result)
+    Tool->>Client: search(queryText, options)
+    Client->>Backend: POST /api/v2/search {query, jmix_version?, max_results?, tokens?}
     Backend->>VS: semantic search + rerank
     VS-->>Backend: relevance-ordered snippets (JSON)
-    Backend-->>SearchSvc: JSON String
-    SearchSvc-->>Telemetry: JSON String
-    Telemetry-->>MCP: CallToolResult(text=JSON)
-    MCP-->>A: tool result (snippets JSON)
+    Backend-->>Client: JSON array
+    Client-->>Tool: JSON array (or a BackendFailure with its outcome)
+    Tool-->>A: tool result (snippets JSON, or isError with a text for the LLM)
     A-->>U: answer with citations/snippets
-
 ```
 
 ## MCP Tool
@@ -211,6 +210,6 @@ Exit code 2 means the watchdog restarted the server; the log before it has the r
 ## Notes
 
 * All retrieval, embedding and reranking logic lives in the AI backend.
-* `McpToolTelemetry` times each tool call, logs it once (start, parameters, outcome, duration) and records it in the `mcp.tool.calls` metric by outcome. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`: backend rejections keep their reason, other failures get a generic text, so internal details such as the backend URL stay in the log.
+* `SearchCallRecorder` times each admitted search, logs it once (parameters, outcome, duration; not the query text) and records it in the `mcp.tool.calls` metric by outcome. Calls refused by the rate limits, input checks or token budgets are logged as warnings and not timed. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`: `DocsBackendClient` decides what the client may see, so backend rejections keep their reason, other failures get a generic text, and internal details such as the backend URL stay in the log.
 
 

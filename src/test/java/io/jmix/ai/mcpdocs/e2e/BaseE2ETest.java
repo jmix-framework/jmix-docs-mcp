@@ -1,6 +1,6 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.service.JmixContentSearchService;
+import io.jmix.ai.mcpdocs.search.DocsBackendClient;
 import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
 import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
 import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
@@ -19,7 +19,7 @@ public abstract class BaseE2ETest {
     protected int port;
 
     @MockitoBean
-    protected JmixContentSearchService searchService;
+    protected DocsBackendClient searchService;
 
     @BeforeEach
     void setUpBaseMocks() {
