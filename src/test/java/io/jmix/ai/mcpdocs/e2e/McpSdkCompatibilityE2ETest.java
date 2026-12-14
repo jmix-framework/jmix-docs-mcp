@@ -1,20 +1,18 @@
 package io.jmix.ai.mcpdocs.e2e;
 
 import io.jmix.ai.mcpdocs.search.SearchOptions;
-import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
-import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
-import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
-import tools.jackson.databind.JsonNode;
 
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -44,48 +42,30 @@ class McpSdkCompatibilityE2ETest extends BaseE2ETest {
             "maxResults", "5");      // string where the schema says integer
 
     @Test
-    void streamableHttpAcceptsLooselyTypedArguments() throws Exception {
-        try (McpTestClient client = newTestClient()) {
-            client.connect();
-            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs", LOOSELY_TYPED_ARGUMENTS);
-
-            assertThat(result.hasToolError()).as(result.getTextContent()).isFalse();
-            verify(searchService).search(eq("Jmix DataGrid"), eq(new SearchOptions("2", 5, null)));
+    void bothTransportsAcceptLooselyTypedArguments() {
+        try (McpSyncClient client = streamableClient()) {
+            assertThat(search(client, LOOSELY_TYPED_ARGUMENTS).isError()).isFalse();
         }
+        try (McpSyncClient client = sseClient()) {
+            assertThat(search(client, LOOSELY_TYPED_ARGUMENTS).isError()).isFalse();
+        }
+
+        verify(backend, times(2)).search("Jmix DataGrid", new SearchOptions("2", 5, null));
     }
 
     @Test
-    void sseAcceptsLooselyTypedArguments() throws Exception {
-        try (McpSseTestClient client = newSseTestClient()) {
-            client.connect();
-            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs", LOOSELY_TYPED_ARGUMENTS);
-
-            assertThat(result.hasToolError()).as(result.getTextContent()).isFalse();
-            verify(searchService).search(eq("Jmix DataGrid"), eq(new SearchOptions("2", 5, null)));
+    void bothTransportsPublishTheToolSchemaWithoutASchemaDeclaration() {
+        try (McpSyncClient client = streamableClient()) {
+            assertSchemaWithoutDeclaration(client.listTools().tools().getFirst().inputSchema());
+        }
+        try (McpSyncClient client = sseClient()) {
+            assertSchemaWithoutDeclaration(client.listTools().tools().getFirst().inputSchema());
         }
     }
 
-    @Test
-    void streamableHttpToolSchemaHasNoSchemaDeclaration() throws Exception {
-        try (McpTestClient client = newTestClient()) {
-            client.connect();
-            assertSchemaWithoutDeclaration(client.listTools());
-        }
-    }
-
-    @Test
-    void sseToolSchemaHasNoSchemaDeclaration() throws Exception {
-        try (McpSseTestClient client = newSseTestClient()) {
-            client.connect();
-            assertSchemaWithoutDeclaration(client.listTools());
-        }
-    }
-
-    private static void assertSchemaWithoutDeclaration(McpResponse.ToolListResponse tools) {
-        JsonNode schema = tools.findTool("search-jmix-docs").getInputSchema();
-        assertThat(schema.has("$schema")).as(schema.toString()).isFalse();
-        assertThat(schema.get("type").asString()).isEqualTo("object");
-        assertThat(schema.get("properties").has("queryText")).isTrue();
-        assertThat(schema.get("required").toString()).contains("queryText");
+    private static void assertSchemaWithoutDeclaration(Map<String, Object> schema) {
+        assertThat(schema).doesNotContainKey("$schema").containsEntry("type", "object");
+        assertThat(schema.get("properties")).asInstanceOf(InstanceOfAssertFactories.MAP).containsKey("queryText");
+        assertThat(schema.get("required")).asInstanceOf(InstanceOfAssertFactories.LIST).contains("queryText");
     }
 }

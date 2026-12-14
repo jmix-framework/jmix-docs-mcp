@@ -1,16 +1,12 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.util.mcp.McpTestClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 
-import java.io.IOException;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Abandoned Streamable HTTP sessions are evicted after the idle timeout instead of piling up
@@ -28,16 +24,13 @@ class SessionIdleTimeoutE2ETest extends BaseE2ETest {
 
     @Test
     void idleSessionIsEvicted() throws Exception {
-        try (McpTestClient client = newTestClient()) {
-            client.connect();
-            assertThat(client.listTools().hasResult()).isTrue();
+        String session = rawSession();
+        String listTools = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
+        assertThat(rawPost(session, listTools).statusCode()).isEqualTo(200);
 
-            // The sweep runs every idle-timeout interval: after two of them the session is gone
-            Thread.sleep(5_000);
+        // The sweep runs every idle-timeout interval: after two of them the session is gone
+        Thread.sleep(5_000);
 
-            assertThatThrownBy(client::listTools)
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("404");
-        }
+        assertThat(rawPost(session, listTools).statusCode()).isEqualTo(404);
     }
 }
