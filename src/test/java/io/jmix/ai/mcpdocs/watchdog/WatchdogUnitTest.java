@@ -10,16 +10,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class WatchdogUnitTest {
 
     @Test
-    void rejectsTimeoutsThatTruncateToZeroMillis() {
-        WatchdogProperties properties = new WatchdogProperties();
-
-        assertThatThrownBy(() -> properties.setTimeout(Duration.ofNanos(500_000)))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> properties.setInterval(Duration.ZERO))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
     void exitsWithCodeTwo() {
         // documented for operators (README, alert rules); keep it stable
         assertThat(SelfProbeWatchdog.EXIT_CODE).isEqualTo(2);

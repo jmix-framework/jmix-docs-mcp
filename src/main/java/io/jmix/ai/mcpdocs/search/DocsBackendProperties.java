@@ -4,11 +4,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 
-import static io.jmix.ai.mcpdocs.SettingChecks.requirePositive;
-
 /**
- * The docs backend ({@code jmix.ai.backend.*}). The URL has no default: {@code application.properties} takes it from
- * {@code JMIX_AI_BACKEND_URL}. The timeouts must be at least a millisecond, because zero would mean "wait forever".
+ * The docs backend ({@code jmix.ai.backend.*}). The URL comes from {@code JMIX_AI_BACKEND_URL} through
+ * {@code application.properties}.
  */
 @ConfigurationProperties(prefix = "jmix.ai.backend")
 public class DocsBackendProperties {
@@ -31,7 +29,7 @@ public class DocsBackendProperties {
     }
 
     public void setConnectTimeout(Duration connectTimeout) {
-        this.connectTimeout = requirePositive(connectTimeout, "jmix.ai.backend.connect-timeout");
+        this.connectTimeout = connectTimeout;
     }
 
     public Duration getReadTimeout() {
@@ -39,6 +37,6 @@ public class DocsBackendProperties {
     }
 
     public void setReadTimeout(Duration readTimeout) {
-        this.readTimeout = requirePositive(readTimeout, "jmix.ai.backend.read-timeout");
+        this.readTimeout = readTimeout;
     }
 }
