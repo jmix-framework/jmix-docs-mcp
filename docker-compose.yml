@@ -6,7 +6,8 @@ services:
     image: jmix-mcp-docs:latest
     container_name: jmix-mcp-docs
     ports:
-      - "8080:8080"
+      # Loopback only: the reverse proxy on this host is the single public entry point (see README, "Reverse proxy")
+      - "127.0.0.1:8080:8080"
     networks:
       - jmix-ai-network
     environment:

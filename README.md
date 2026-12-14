@@ -195,7 +195,7 @@ The MCP endpoints use SSE. A proxy in front of the server must:
 - not buffer, cache or compress responses;
 - use read timeouts above the 30s keep-alive interval and above the longest tool call;
 - set `X-Forwarded-For` to the client address it sees, instead of appending to the value the client sent;
-- not expose the management port, or the application port, directly.
+- not expose the management port, or the application port, directly. `docker-compose.yml` publishes the application port on `127.0.0.1` only, for a proxy on the same host; a proxy in another container reaches it over the Docker network.
 
 [`deploy/nginx/docs-mcp.jmix.io.conf`](deploy/nginx/docs-mcp.jmix.io.conf) is an example nginx configuration.
 
