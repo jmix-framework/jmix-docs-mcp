@@ -4,8 +4,7 @@ import java.time.Duration;
 
 /**
  * Decides, from a streak of failed probes, whether to restart now, wait for more failures, or wait out an overload.
- * Time is passed in, so the decisions can be tested without waiting. Not thread-safe: the watchdog calls it from its
- * single scheduler thread.
+ * Not thread-safe: the watchdog calls it from its single scheduler thread.
  * <p>
  * A broken server is restarted after {@code failureThreshold} consecutive failures. If the server looked overloaded
  * on any failure of the streak (see {@link ServerLoad#overloaded()}), it is restarted only once the streak has lasted
@@ -37,12 +36,11 @@ public final class RestartPolicy {
     /**
      * A probe failed.
      *
-     * @param load      the server's load at this failure, or {@code null} if unknown
-     * @param nowNanos  the current {@link System#nanoTime()}
+     * @param load the server's load at this failure, or {@code null} if unknown
      */
-    public RestartDecision onFailure(ServerLoad load, long nowNanos) {
+    public RestartDecision onFailure(ServerLoad load) {
         if (failures++ == 0) {
-            failingSinceNanos = nowNanos;
+            failingSinceNanos = System.nanoTime();
         }
         if (load != null && load.overloaded()) {
             overloadSeen = true;
@@ -50,7 +48,7 @@ public final class RestartPolicy {
         if (failures < failureThreshold) {
             return RestartDecision.WAIT;
         }
-        if (overloadSeen && failingFor(nowNanos).compareTo(overloadGrace) < 0) {
+        if (overloadSeen && failingFor().compareTo(overloadGrace) < 0) {
             return RestartDecision.WAIT_OVERLOAD;
         }
         return RestartDecision.RESTART;
@@ -60,7 +58,8 @@ public final class RestartPolicy {
         return failures;
     }
 
-    public Duration failingFor(long nowNanos) {
-        return failures == 0 ? Duration.ZERO : Duration.ofNanos(nowNanos - failingSinceNanos);
+    /** How long the current streak of failures has lasted. */
+    public Duration failingFor() {
+        return failures == 0 ? Duration.ZERO : Duration.ofNanos(System.nanoTime() - failingSinceNanos);
     }
 }
