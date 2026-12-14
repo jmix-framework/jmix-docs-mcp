@@ -56,7 +56,7 @@ public class McpRequestValidator {
     public Optional<McpError> validateAll(String queryText) {
         String ipAddress = getClientIp();
 
-        // 1. Check rate limits first
+        // 1. Check rate limits first (invalid requests count too, so they cannot be sent without limit)
         Optional<McpError> rateLimitError = checkRateLimits(ipAddress);
         if (rateLimitError.isPresent()) {
             return rateLimitError;
@@ -96,18 +96,18 @@ public class McpRequestValidator {
      * Check request-based rate limits (global and per-IP).
      */
     private Optional<McpError> checkRateLimits(String ipAddress) {
-        // Check global rate limit first
-        if (!rateLimitService.tryConsumeGlobal()) {
-            long retryAfter = rateLimitService.getGlobalRefillDurationSeconds();
-            logger.warn("Global rate limit exceeded");
-            return Optional.of(McpError.rateLimit("Global limit", retryAfter));
-        }
-
-        // Check per-IP rate limit
+        // Per-IP first: a client over its own limit must not use up the global limit shared by everyone
         if (!rateLimitService.tryConsumeForIp(ipAddress)) {
             long retryAfter = rateLimitService.getIpRefillDurationSeconds();
             logger.warn("IP rate limit exceeded for IP: {}", ipAddress);
             return Optional.of(McpError.rateLimit("IP limit", retryAfter));
+        }
+
+        if (!rateLimitService.tryConsumeGlobal()) {
+            rateLimitService.refundForIp(ipAddress);
+            long retryAfter = rateLimitService.getGlobalRefillDurationSeconds();
+            logger.warn("Global rate limit exceeded");
+            return Optional.of(McpError.rateLimit("Global limit", retryAfter));
         }
 
         return Optional.empty();
@@ -158,18 +158,18 @@ public class McpRequestValidator {
             return Optional.empty();
         }
 
-        // Check global token budget
-        if (!tokenBudgetService.tryConsumeGlobal(estimatedTokens)) {
-            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getGlobalRemainingTokens();
-            String errorMsg = String.format("Token budget exceeded: Global token budget exceeded. Remaining: %s", remaining);
+        // Per-IP first, for the same reason as the request limits
+        if (!tokenBudgetService.tryConsumeForIp(ipAddress, estimatedTokens)) {
+            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getRemainingTokensForIp(ipAddress);
+            String errorMsg = String.format("Token budget exceeded: Token budget exceeded for IP %s. Remaining: %s", ipAddress, remaining);
             logger.warn(errorMsg);
             return Optional.of(McpError.tokenBudget(errorMsg));
         }
 
-        // Check per-IP token budget
-        if (!tokenBudgetService.tryConsumeForIp(ipAddress, estimatedTokens)) {
-            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getRemainingTokensForIp(ipAddress);
-            String errorMsg = String.format("Token budget exceeded: Token budget exceeded for IP %s. Remaining: %s", ipAddress, remaining);
+        if (!tokenBudgetService.tryConsumeGlobal(estimatedTokens)) {
+            tokenBudgetService.refundForIp(ipAddress, estimatedTokens);
+            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getGlobalRemainingTokens();
+            String errorMsg = String.format("Token budget exceeded: Global token budget exceeded. Remaining: %s", remaining);
             logger.warn(errorMsg);
             return Optional.of(McpError.tokenBudget(errorMsg));
         }

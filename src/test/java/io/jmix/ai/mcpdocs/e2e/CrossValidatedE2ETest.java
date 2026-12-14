@@ -223,7 +223,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         long ipRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
         assertThat(ipRemaining).isEqualTo(3);
 
-        // Request should fail on global check (before IP check)
+        // Request passes the per-IP check, fails on the global one, and gets its per-IP token back
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> "Global blocks first")
@@ -234,5 +234,37 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         // Per-IP limit should still be at 3 (not consumed)
         ipRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
         assertThat(ipRemaining).isEqualTo(3);
+    }
+
+    @Test
+    void testClientOverItsLimitDoesNotUseUpTheGlobalLimit() throws Exception {
+        long globalBefore = rateLimitService.getGlobalRemainingTokens();
+
+        // 3 calls pass (the per-IP capacity), the next 5 are blocked by the per-IP limit
+        McpCallResult result = SequentialMcpCaller.of(newTestClient())
+                .iterate(8)
+                .withQuery(i -> "Query " + i)
+                .call();
+
+        assertThat(result.successfulCalls()).isEqualTo(3);
+        assertThat(result.hitRateLimit()).isTrue();
+        // Only the accepted calls count against the limit shared by every client
+        assertThat(rateLimitService.getGlobalRemainingTokens()).isEqualTo(globalBefore - 3);
+    }
+
+    @Test
+    void testGlobalTokenBudgetRejectionKeepsTheIpBudget() throws Exception {
+        tokenBudgetService.tryConsumeGlobal(500);
+        long ipBefore = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perHour();
+
+        // 400 estimated tokens: the global minute window refills about 8 tokens/s, so the query stays rejected
+        // even if connecting the client takes a while
+        McpCallResult result = SequentialMcpCaller.of(newTestClient())
+                .iterate(1)
+                .withQuery(i -> "a".repeat(1_600))
+                .call();
+
+        assertThat(result.hitTokenLimit()).isTrue();
+        assertThat(tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perHour()).isEqualTo(ipBefore);
     }
 }

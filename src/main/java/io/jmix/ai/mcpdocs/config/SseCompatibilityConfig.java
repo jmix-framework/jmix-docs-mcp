@@ -46,9 +46,17 @@ public class SseCompatibilityConfig {
      * transport (Spring expects a single {@code McpServerTransportProviderBase} bean).
      */
     record SseServerHolder(WebMvcSseServerTransportProvider transport, McpSyncServer server) {
+
+        /**
+         * Closes the legacy SSE server when the context closes: its remaining sessions and their keep-alive pings.
+         * Open streams themselves end earlier, when the web server shuts down.
+         */
+        void close() {
+            server.closeGracefully();
+        }
     }
 
-    @Bean
+    @Bean(destroyMethod = "close")
     SseServerHolder sseServerHolder(
             @Qualifier("mcpServerJsonMapper") JsonMapper jsonMapper,
             SseCompatProperties sseProps,
