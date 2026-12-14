@@ -25,7 +25,6 @@ public class SequentialMcpCaller {
     private String toolName = "search-jmix-docs";
     private int iterations = 1;
     private Function<Integer, String> queryGenerator = i -> "Test query " + i;
-    private Function<Integer, Map<String, Object>> argsGenerator = null;
 
     private SequentialMcpCaller(McpTestClient client) {
         this.client = client;
@@ -71,12 +70,7 @@ public class SequentialMcpCaller {
         try {
             for (int i = 0; i < iterations; i++) {
                 try {
-                    Map<String, Object> args;
-                    if (argsGenerator != null) {
-                        args = argsGenerator.apply(i);
-                    } else {
-                        args = Map.of("queryText", queryGenerator.apply(i));
-                    }
+                    Map<String, Object> args = Map.of("queryText", queryGenerator.apply(i));
 
                     McpResponse.ToolCallResponse response = client.callTool(toolName, args);
 
@@ -108,7 +102,9 @@ public class SequentialMcpCaller {
                         hitError = true;
                         if (firstFailureIndex == null) {
                             firstFailureIndex = i;
-                            firstErrorMessage = content != null ? content : "Response has error field";
+                            // the tool's own text only for a tool error (isError), so that tests can tell which check rejected
+                            firstErrorMessage = response.hasToolError() ? content
+                                    : "not a tool error: " + (content != null ? content : "JSON-RPC error");
                         }
                     }
                 } else {

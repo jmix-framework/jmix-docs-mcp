@@ -34,9 +34,8 @@ class EdgeCasesE2ETest extends BaseE2ETest {
                 .withQuery(i -> "   ")
                 .call();
 
-        // Whitespace-only queries should be rejected by @NotBlank validation
-        assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(result.firstErrorMessage()).isEqualTo("Validation error: Query text cannot be null or blank");
     }
 
     @Test
@@ -157,9 +156,8 @@ class EdgeCasesE2ETest extends BaseE2ETest {
             arguments.put("queryText", null);
             McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs", arguments);
 
-            assertThat(result.hasError() || result.getTextContent() != null && result.getTextContent().startsWith("Validation error"))
-                    .as("null query is rejected: %s", result.getTextContent())
-                    .isTrue();
+            assertThat(result.hasToolError()).as("tool error: %s", result.getTextContent()).isTrue();
+            assertThat(result.getTextContent()).isEqualTo("Validation error: Query text cannot be null or blank");
         } finally {
             client.close();
         }

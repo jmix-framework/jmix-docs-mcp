@@ -47,7 +47,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
         assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(result.firstErrorMessage()).contains("exceeds maximum length of 2400 characters");
+        assertThat(result.firstErrorMessage())
+                .isEqualTo("Validation error: Query text exceeds maximum length of 2400 characters (got 2401)");
     }
 
     @Test
@@ -59,7 +60,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
         assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(result.firstErrorMessage()).contains("Estimated input tokens (501) exceeds maximum of 500");
+        assertThat(result.firstErrorMessage())
+                .isEqualTo("Validation error: Estimated input tokens (501) exceeds maximum of 500");
     }
 
     @Test
@@ -80,36 +82,34 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Test
     void testExhaustingGlobalTokenBudgetBlocksRequests() throws Exception {
-        // With greedy refill, test that global budget is properly tracked
-        long initialGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
+        // 100 of the 500 global tokens left; the query needs 101
+        assertThat(tokenBudgetService.tryConsumeGlobal(400)).isTrue();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Test query")
+                .withQuery(i -> "a".repeat(404))
                 .call();
 
-        assertThat(result.allSucceeded()).isTrue();
-
-        // Verify global tokens were consumed
-        long afterGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        assertThat(afterGlobal).isLessThan(initialGlobal);
+        assertThat(result.hitTokenLimit()).isTrue();
+        assertThat(result.successfulCalls()).isZero();
+        assertThat(tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute())
+                .as("a rejected query charges no IP budget").isEqualTo(500);
     }
 
     @Test
     void testExhaustingPerIpTokenBudgetBlocksRequests() throws Exception {
-        // With greedy refill, test that per-IP budget is properly tracked
-        long initialIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        // 100 of this client's 500 tokens left; the query needs 101
+        assertThat(tokenBudgetService.tryConsumeForIp("127.0.0.1", 400)).isTrue();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Test query")
+                .withQuery(i -> "a".repeat(404))
                 .call();
 
-        assertThat(result.allSucceeded()).isTrue();
-
-        // Verify per-IP tokens were consumed
-        long afterIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
-        assertThat(afterIp).isLessThan(initialIp);
+        assertThat(result.hitTokenLimit()).isTrue();
+        assertThat(result.successfulCalls()).isZero();
+        assertThat(tokenBudgetService.getGlobalRemainingTokens().perMinute())
+                .as("a rejected query charges no global budget").isEqualTo(500);
     }
 
     @Test
@@ -175,9 +175,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
                 .withQuery(i -> "")
                 .call();
 
-        // Empty string should be rejected by @NotBlank validation
-        assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(result.firstErrorMessage()).isEqualTo("Validation error: Query text cannot be null or blank");
     }
 
     @Test

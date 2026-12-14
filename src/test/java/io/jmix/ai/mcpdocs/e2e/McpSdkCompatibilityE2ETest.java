@@ -22,10 +22,21 @@ import static org.mockito.Mockito.verify;
  * loosely typed tool arguments are accepted, and tool input schemas carry no {@code "$schema"}.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+@DirtiesContext
 @ActiveProfiles("test")
+// One context for the class: the tests check the protocol, not the limits, so the limits are set high enough
+// that the tests in this class cannot run into each other's usage
 @TestPropertySource(properties = {
-        "rate-limit.ip.capacity=20"
+        "rate-limit.ip.capacity=1000",
+        "rate-limit.ip.refill-tokens=1000",
+        "rate-limit.global.capacity=1000",
+        "rate-limit.global.refill-tokens=1000",
+        "rate-limit.tokens.ip.per-minute=1000000",
+        "rate-limit.tokens.ip.per-hour=1000000",
+        "rate-limit.tokens.ip.per-day=1000000",
+        "rate-limit.tokens.global.per-minute=1000000",
+        "rate-limit.tokens.global.per-hour=1000000",
+        "rate-limit.tokens.global.per-day=1000000"
 })
 class McpSdkCompatibilityE2ETest extends BaseE2ETest {
 

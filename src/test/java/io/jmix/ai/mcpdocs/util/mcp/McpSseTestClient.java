@@ -58,13 +58,8 @@ public class McpSseTestClient implements AutoCloseable {
         sseThread = new Thread(this::listenSse, "SSE-Listener");
         sseThread.start();
 
-        try {
-            sessionId = waitForSessionId();
-            logger.info("Got sessionId from SSE: {}", sessionId);
-        } catch (TimeoutException e) {
-            sessionId = UUID.randomUUID().toString();
-            logger.info("Generated sessionId: {}", sessionId);
-        }
+        sessionId = waitForSessionId();
+        logger.info("Got sessionId from SSE: {}", sessionId);
 
         initialize();
     }
@@ -143,7 +138,7 @@ public class McpSseTestClient implements AutoCloseable {
     }
 
     private String waitForSessionId() throws Exception {
-        long deadline = System.currentTimeMillis() + 3000;
+        long deadline = System.currentTimeMillis() + 10_000;
 
         while (System.currentTimeMillis() < deadline) {
             SseEvent event = eventQueue.poll(500, TimeUnit.MILLISECONDS);
@@ -237,10 +232,6 @@ public class McpSseTestClient implements AutoCloseable {
         }
 
         throw new TimeoutException("No response for id=" + id);
-    }
-
-    public String getClientIp() {
-        return "127.0.0.1";
     }
 
     @Override
