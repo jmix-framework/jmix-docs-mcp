@@ -1,73 +1,162 @@
 package io.jmix.ai.mcpdocs.service;
 
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.json.JsonMapper;
-import io.jmix.ai.mcpdocs.util.TimedExecutor;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.apache.commons.lang3.StringUtils.abbreviate;
+import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCauseMessage;
 
+/**
+ * Runs a tool call, logs it in one line and records it in the {@code mcp.tool.calls} timer, tagged with the tool and
+ * the outcome. Failures become tool results with {@code isError: true}; only messages written for the client are
+ * passed on, so internal details such as the backend URL stay in the log.
+ */
 @Component
 public class McpToolTelemetry {
 
-    private final JsonMapper jsonMapper;
+    static final String TOOL_CALLS_METRIC = "mcp.tool.calls";
+    static final String UNAVAILABLE_MESSAGE = "The Jmix docs backend is unavailable or did not answer in time. Try again later.";
+    static final String INTERNAL_ERROR_MESSAGE = "Internal error.";
 
-    public McpToolTelemetry(JsonMapper jsonMapper) {
+    private final JsonMapper jsonMapper;
+    private final MeterRegistry meterRegistry;
+    private final Set<String> registeredTools = ConcurrentHashMap.newKeySet();
+
+    public McpToolTelemetry(JsonMapper jsonMapper, MeterRegistry meterRegistry) {
         this.jsonMapper = jsonMapper;
+        this.meterRegistry = meterRegistry;
     }
 
     public McpSchema.CallToolResult executeWithTelemetry(ToolExecutionContext context, Supplier<String> operation) {
         Logger logger = LoggerFactory.getLogger(context.toolClass);
-        TimedExecutor timedExecutor = new TimedExecutor(context.toolClass);
+        String params = formatParams(context.params);
+        Timer.Sample sample = Timer.start(meterRegistry);
 
-        logToolStart(logger, context);
-
-        TimedExecutor.TimedResult<String> result = timedExecutor.execute(
-                "Tool execution: " + context.toolName,
-                operation
-        );
-
-        if (result.hasError()) {
-            logToolError(logger, context, result.getDurationMs(), result.error().getMessage());
-
-            return McpSchema.CallToolResult.builder()
-                    .addTextContent("Error: " + result.error().getMessage())
+        McpSchema.CallToolResult result;
+        Outcome outcome;
+        RuntimeException failure = null;
+        try {
+            String text = Objects.requireNonNull(operation.get(), "tool returned no result");
+            result = McpSchema.CallToolResult.builder().addTextContent(text).build();
+            outcome = Outcome.SUCCESS;
+        } catch (RuntimeException e) {
+            failure = e;
+            outcome = Outcome.of(e);
+            result = McpSchema.CallToolResult.builder()
+                    .addTextContent("Error: " + outcome.clientMessage(e))
                     .isError(true)
                     .build();
+        } catch (Error e) {
+            long millis = record(sample, context, Outcome.ERROR);
+            logger.error(">>> [ERROR] Tool: {}, Params: {}, Failed after {} ms", context.toolName, params, millis, e);
+            throw e;
         }
 
-        logToolSuccess(logger, context, result.getDurationMs());
-
-        return McpSchema.CallToolResult.builder()
-                .addTextContent(result.result())
-                .build();
+        long millis = record(sample, context, outcome);
+        switch (outcome) {
+            case SUCCESS -> logger.info(">>> [SUCCESS] Tool: {}, Params: {}, Duration: {} ms",
+                    context.toolName, params, millis);
+            case BACKEND_REJECTED -> logger.warn(">>> [REJECTED] Tool: {}, Params: {}, Duration: {} ms: {}",
+                    context.toolName, params, millis, failure.getMessage());
+            case ERROR -> logger.error(">>> [ERROR] Tool: {}, Params: {}, Failed after {} ms",
+                    context.toolName, params, millis, failure);
+            default -> logger.error(">>> [ERROR] Tool: {}, Params: {}, Failed after {} ms ({}): {}{}",
+                    context.toolName, params, millis, outcome.tag, getRootCauseMessage(failure),
+                    failure instanceof BackendRequestException backend && backend.getBackendDetail() != null
+                            ? ", backend sent: " + backend.getBackendDetail() : "");
+        }
+        return result;
     }
 
-    private void logToolStart(Logger logger, ToolExecutionContext context) {
-        String formattedParams = formatParams(context.params);
-        logger.info(">>> [START] Tool: {}, Params: {}", context.toolName, formattedParams);
+    private long record(Timer.Sample sample, ToolExecutionContext context, Outcome outcome) {
+        if (registeredTools.add(context.toolName)) {
+            // Every outcome series exists from the first call on, so rate() and increase() see the first failure
+            for (Outcome each : Outcome.values()) {
+                timer(context.toolName, each);
+            }
+        }
+        return TimeUnit.NANOSECONDS.toMillis(sample.stop(timer(context.toolName, outcome)));
     }
 
-    private void logToolSuccess(Logger logger, ToolExecutionContext context, long totalMs) {
-        String formattedParams = formatParams(context.params);
-
-        logger.info(">>> [SUCCESS] Tool: {}, Params: {}, Duration: {} ms",
-                context.toolName, formattedParams, totalMs);
+    private Timer timer(String tool, Outcome outcome) {
+        return Timer.builder(TOOL_CALLS_METRIC)
+                .description("MCP tool calls by outcome")
+                .tag("tool", tool)
+                .tag("outcome", outcome.tag)
+                .register(meterRegistry);
     }
 
-    private void logToolError(Logger logger, ToolExecutionContext context, long elapsedMs, String errorMessage) {
-        String formattedParams = formatParams(context.params);
+    /** Outcome of a tool call, the {@code outcome} tag of {@link #TOOL_CALLS_METRIC}. */
+    enum Outcome {
+        SUCCESS("success"),
+        /** The backend refused the request because of its input (400, 422). */
+        BACKEND_REJECTED("backend_rejected"),
+        /** The backend answered with another error, a redirect, or a body that is not a search result. */
+        BACKEND_ERROR("backend_error"),
+        /** The backend could not be reached or did not answer: connection refused, unknown host, timeout. */
+        BACKEND_UNREACHABLE("backend_unreachable"),
+        /** A failure in this server. */
+        ERROR("error");
 
-        logger.error(">>> [ERROR] Tool: {}, Params: {}, Failed after {} ms: {}",
-                context.toolName, formattedParams, elapsedMs, errorMessage);
+        final String tag;
+
+        Outcome(String tag) {
+            this.tag = tag;
+        }
+
+        static Outcome of(RuntimeException e) {
+            if (e instanceof BackendRequestException backend) {
+                return backend.isRejection() ? BACKEND_REJECTED : BACKEND_ERROR;
+            }
+            if (e instanceof ResourceAccessException || (e instanceof RestClientException && hasIoCause(e))) {
+                // RestClient reports a read timeout or a reset while reading the status as a plain
+                // RestClientException caused by an (Unchecked)IOException
+                return BACKEND_UNREACHABLE;
+            }
+            if (e instanceof RestClientException) {
+                return BACKEND_ERROR;
+            }
+            return ERROR;
+        }
+
+        private static boolean hasIoCause(Throwable e) {
+            for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof IOException || cause instanceof UncheckedIOException) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Text for the client's LLM: actionable for its own mistakes, generic otherwise. */
+        String clientMessage(RuntimeException e) {
+            return switch (this) {
+                case BACKEND_REJECTED -> e.getMessage();
+                case BACKEND_ERROR -> e instanceof BackendRequestException
+                        ? e.getMessage() : JmixContentSearchService.INVALID_RESPONSE_MESSAGE;
+                case BACKEND_UNREACHABLE -> UNAVAILABLE_MESSAGE;
+                default -> INTERNAL_ERROR_MESSAGE;
+            };
+        }
     }
 
     private String formatParams(Map<?, ?> params) {

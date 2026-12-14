@@ -22,6 +22,34 @@ groups:
             Exit code 2 means the watchdog restarted a server that stopped answering. Its log has the reason
             and a thread dump ("Watchdog:" lines). Exit code 3 means the Java heap ran out.
 
+      - alert: McpDocsBackendFailing
+        # Client-caused rejections (400/422) count neither way; at least 5 calls in 10 minutes, so that a couple of
+        # failures on a quiet night do not page
+        expr: >-
+          (
+            sum by (instance) (rate(mcp_tool_calls_seconds_count{application="mcp-docs",outcome=~"backend_error|backend_unreachable"}[10m]))
+            / sum by (instance) (rate(mcp_tool_calls_seconds_count{application="mcp-docs",outcome=~"success|backend_error|backend_unreachable"}[10m]))
+            > 0.5
+          )
+          and sum by (instance) (increase(mcp_tool_calls_seconds_count{application="mcp-docs"}[10m])) >= 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Most jmix-mcp-docs searches fail because of the AI backend"
+          description: >-
+            The server is up, but the AI backend is down, unreachable or misconfigured (check JMIX_AI_BACKEND_URL),
+            or answers with errors. Health checks and the watchdog stay green in this case; restarting this server
+            does not help.
+
+      - alert: McpDocsToolInternalErrors
+        expr: sum by (instance) (increase(mcp_tool_calls_seconds_count{application="mcp-docs",outcome="error"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "jmix-mcp-docs tool calls fail inside this server"
+          description: "A bug, not the backend: the log has \"[ERROR] Tool\" lines with a stack trace."
+
       - alert: McpDocsWatchdogProbeFailing
         expr: mcp_watchdog_consecutive_failures{application="mcp-docs"} > 0
         for: 30s

@@ -2,6 +2,7 @@ package io.jmix.ai.mcpdocs.service;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -12,10 +13,14 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import static org.apache.commons.lang3.StringUtils.abbreviate;
+
 @Service
 public class JmixContentSearchService {
 
-    private static final JsonMapper ERROR_BODY_MAPPER = JsonMapper.builder().build();
+    static final String INVALID_RESPONSE_MESSAGE = "The Jmix docs backend returned an invalid response. Try again later.";
+
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final RestClient restClient;
 
@@ -36,37 +41,66 @@ public class JmixContentSearchService {
             requestBody.put("tokens", options.tokens());
         }
 
+        String response;
         try {
-            return restClient.post()
+            response = restClient.post()
                     .uri("/api/v2/search")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(requestBody)
                     .retrieve()
+                    // POST redirects are not followed: a 3xx means a wrong backend URL, not a result
+                    .onStatus(HttpStatusCode::is3xxRedirection, (request, redirect) -> {
+                        throw new BackendRequestException(failureMessage(redirect.getStatusCode().value()),
+                                redirect.getStatusCode().value(),
+                                "redirect to " + redirect.getHeaders().getLocation(), null);
+                    })
                     .body(String.class);
         } catch (RestClientResponseException e) {
-            throw new BackendRequestException(describeBackendError(e), e);
+            throw toBackendException(e);
         }
+        if (!isJsonArray(response)) {
+            throw new BackendRequestException(INVALID_RESPONSE_MESSAGE, 200,
+                    "not a JSON array: " + abbreviate(String.valueOf(response), 200), null);
+        }
+        return response;
     }
 
-    private static String describeBackendError(RestClientResponseException e) {
-        StringBuilder message = new StringBuilder("Jmix docs backend rejected the request (HTTP ")
-                .append(e.getStatusCode().value());
-        // resolved locally: servers may omit the reason phrase from the raw response
-        HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
-        if (status != null) {
-            message.append(' ').append(status.getReasonPhrase());
+    private static BackendRequestException toBackendException(RestClientResponseException e) {
+        int status = e.getStatusCode().value();
+        String backendBody = abbreviate(e.getResponseBodyAsString(), 500);
+        if (!BackendRequestException.isRejection(status)) {
+            // 5xx bodies may carry internals not meant for MCP clients: they go to the log only
+            return new BackendRequestException(failureMessage(status), status, backendBody, e);
         }
-        message.append(')');
-
-        // the reason is forwarded for client errors only: 4xx reasons are intentional
-        // contract texts, while 5xx bodies may carry internals not meant for MCP clients
-        String reason = e.getStatusCode().is4xxClientError()
-                ? extractReason(e.getResponseBodyAsString())
-                : null;
+        // the reason is forwarded for validation errors: they are intentional contract texts
+        StringBuilder message = new StringBuilder("Jmix docs backend rejected the request (HTTP ")
+                .append(statusLine(status)).append(')');
+        String reason = extractReason(e.getResponseBodyAsString());
         if (reason != null) {
             message.append(": ").append(reason);
         }
-        return message.toString();
+        return new BackendRequestException(message.toString(), status, backendBody, e);
+    }
+
+    private static String failureMessage(int status) {
+        return "The Jmix docs backend failed (HTTP " + statusLine(status) + "). Try again later.";
+    }
+
+    private static String statusLine(int status) {
+        // resolved locally: servers may omit the reason phrase from the raw response
+        HttpStatus resolved = HttpStatus.resolve(status);
+        return resolved != null ? status + " " + resolved.getReasonPhrase() : String.valueOf(status);
+    }
+
+    private static boolean isJsonArray(String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        try {
+            return MAPPER.readTree(body).isArray();
+        } catch (Exception notJson) {
+            return false;
+        }
     }
 
     /**
@@ -79,7 +113,7 @@ public class JmixContentSearchService {
             return null;
         }
         try {
-            JsonNode json = ERROR_BODY_MAPPER.readTree(body);
+            JsonNode json = MAPPER.readTree(body);
             for (String field : new String[]{"detail", "message"}) {
                 JsonNode value = json.get(field);
                 if (value != null && value.isString() && !value.asString().isBlank()) {
@@ -87,7 +121,7 @@ public class JmixContentSearchService {
                 }
             }
         } catch (Exception notJson) {
-            // fall through to the status-line/hint fallback
+            // no reason: the status line alone is reported
         }
         return null;
     }

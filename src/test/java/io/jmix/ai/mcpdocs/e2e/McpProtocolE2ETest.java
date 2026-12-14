@@ -118,7 +118,7 @@ class McpProtocolE2ETest extends BaseE2ETest {
         when(searchService.search(anyString(), any()))
                 .thenThrow(new BackendRequestException(
                         "Jmix docs backend rejected the request (HTTP 400 Bad Request): "
-                                + "Unknown Jmix version: 2.8", null));
+                                + "Unknown Jmix version: 2.8", 400, null));
 
         McpTestClient client = newTestClient();
 
@@ -129,6 +129,23 @@ class McpProtocolE2ETest extends BaseE2ETest {
 
             assertThat(result.hasToolError()).isTrue();
             assertThat(result.getTextContent()).contains("Unknown Jmix version: 2.8");
+        }
+    }
+
+    @Test
+    void testInternalFailureIsReportedWithoutItsDetails() throws Exception {
+        when(searchService.search(anyString(), any()))
+                .thenThrow(new IllegalStateException("secret detail at SomeClass.java:42"));
+
+        McpTestClient client = newTestClient();
+
+        try (client) {
+            client.connect();
+            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs",
+                    Map.of("queryText", "Jmix DataGrid"));
+
+            assertThat(result.hasToolError()).isTrue();
+            assertThat(result.getTextContent()).isEqualTo("Error: Internal error.");
         }
     }
 
