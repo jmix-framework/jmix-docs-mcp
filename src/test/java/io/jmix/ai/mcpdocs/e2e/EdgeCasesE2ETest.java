@@ -9,6 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -151,17 +152,14 @@ class EdgeCasesE2ETest extends BaseE2ETest {
         client.connect();
 
         try {
-            // Explicitly pass null (not empty string)
-            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs",
-                    Map.of("queryText", (String) null));
+            // JSON null, not a missing key (Map.of rejects null values before anything is sent)
+            Map<String, Object> arguments = new HashMap<>();
+            arguments.put("queryText", null);
+            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs", arguments);
 
-            // Should either reject or handle gracefully
-            boolean handledGracefully = result.hasError() ||
-                    (result.hasResult() && result.getTextContent() != null);
-
-            assertThat(handledGracefully).as("Null query should be handled").isTrue();
-        } catch (NullPointerException e) {
-            // NPE is also acceptable (fail fast)
+            assertThat(result.hasError() || result.getTextContent() != null && result.getTextContent().startsWith("Validation error"))
+                    .as("null query is rejected: %s", result.getTextContent())
+                    .isTrue();
         } finally {
             client.close();
         }

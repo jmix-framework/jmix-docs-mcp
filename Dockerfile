@@ -4,7 +4,6 @@ WORKDIR /app
 
 COPY build.gradle settings.gradle ./
 COPY src src
-COPY resources resources
 
 RUN gradle bootJar --no-daemon
 

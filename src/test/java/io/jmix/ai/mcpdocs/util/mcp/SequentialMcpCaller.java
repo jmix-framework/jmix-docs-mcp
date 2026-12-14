@@ -56,11 +56,6 @@ public class SequentialMcpCaller {
         return this;
     }
 
-    public SequentialMcpCaller withArgs(Function<Integer, Map<String, Object>> argsGenerator) {
-        this.argsGenerator = argsGenerator;
-        return this;
-    }
-
     public McpCallResult call() throws Exception {
         int successfulCalls = 0;
         int failedCalls = 0;
@@ -113,7 +108,7 @@ public class SequentialMcpCaller {
                         hitError = true;
                         if (firstFailureIndex == null) {
                             firstFailureIndex = i;
-                            firstErrorMessage = response.hasError() ? "Response has error field" : "Error in response content";
+                            firstErrorMessage = content != null ? content : "Response has error field";
                         }
                     }
                 } else {
@@ -200,10 +195,6 @@ public class SequentialMcpCaller {
 
         public boolean hitError() {
             return hitError;
-        }
-
-        public boolean hitAnyLimit() {
-            return hitRateLimit || hitTokenLimit;
         }
 
         public String firstErrorMessage() {

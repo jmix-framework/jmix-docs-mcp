@@ -58,8 +58,6 @@ public class McpSseTestClient implements AutoCloseable {
         sseThread = new Thread(this::listenSse, "SSE-Listener");
         sseThread.start();
 
-        Thread.sleep(1000);
-
         try {
             sessionId = waitForSessionId();
             logger.info("Got sessionId from SSE: {}", sessionId);

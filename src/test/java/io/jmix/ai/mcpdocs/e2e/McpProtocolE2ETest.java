@@ -321,13 +321,8 @@ class McpProtocolE2ETest extends BaseE2ETest {
 
         try (client) {
             client.connect();
-            // List tools twice (stay within rate limit of 3 requests per 5 seconds)
-            // Note: connect() makes requests too (initialize + initialized notification)
+            // Only tool calls count against the rate limit, so listing twice needs no pause
             McpResponse.ToolListResponse first = client.listTools();
-
-            // Wait to avoid rate limit (connect() already used 2 requests)
-            Thread.sleep(6000);
-
             McpResponse.ToolListResponse second = client.listTools();
 
             // Compare tool names (Tool class doesn't implement equals())
