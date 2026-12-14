@@ -41,7 +41,7 @@ public final class TcpConnectionStates {
      * the application's yet, and Tomcat does not count them either.
      * Row format: {@code sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode ...}.
      */
-    static long countCloseWait(List<String> lines, int port) {
+    private static long countCloseWait(List<String> lines, int port) {
         long count = 0;
         for (String line : lines) {
             String[] fields = line.trim().split("\\s+");

@@ -11,7 +11,7 @@ import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Budgets of estimated query tokens (see {@link TokenEstimator}), per client IP and for all clients together, each
+ * Budgets of estimated query tokens (see {@link SearchAdmission}), per client IP and for all clients together, each
  * over three windows: a minute against bursts, an hour and a day against sustained use.
  * <p>
  * Each budget is one Bucket4j bucket with three limits, so a query is charged against all windows atomically:

@@ -38,7 +38,7 @@ public class McpServerCompatibilityConfig {
      * server.
      */
     @Bean
-    McpServerCustomizer<McpServer.SyncSpecification<?>> lenientToolInputsCustomizer() {
+    public McpServerCustomizer<McpServer.SyncSpecification<?>> lenientToolInputsCustomizer() {
         return spec -> spec.validateToolInputs(false);
     }
 
@@ -55,7 +55,7 @@ public class McpServerCompatibilityConfig {
      * clients that are idle but still connected would be closed between two pings.
      */
     @Bean
-    McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> sessionIdleTimeoutCustomizer(
+    public McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> sessionIdleTimeoutCustomizer(
             @Value("${mcp.server.streamable-http.session-idle-timeout:30m}") Duration sessionIdleTimeout,
             ObjectProvider<McpServerStreamableHttpProperties> streamableProperties) {
         return builder -> {
@@ -85,7 +85,7 @@ public class McpServerCompatibilityConfig {
      * Both the Streamable HTTP and the legacy SSE server read their tools from these beans.
      */
     @Bean
-    static BeanPostProcessor toolInputSchemaCompatibilityPostProcessor() {
+    public static BeanPostProcessor toolInputSchemaCompatibilityPostProcessor() {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) {

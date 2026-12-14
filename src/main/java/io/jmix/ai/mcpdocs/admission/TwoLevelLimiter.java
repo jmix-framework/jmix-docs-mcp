@@ -21,13 +21,13 @@ import java.util.function.Supplier;
  * A client's bucket is forgotten after {@code idleExpiry} without requests, and the client then starts with a full
  * one again.
  */
-class TwoLevelLimiter {
+public class TwoLevelLimiter {
 
     private final Cache<String, Bucket> ipBuckets;
     private final Supplier<Bucket> newIpBucket;
     private final Bucket globalBucket;
 
-    TwoLevelLimiter(Supplier<Bucket> newIpBucket, Bucket globalBucket, long maxClients, Duration idleExpiry) {
+    public TwoLevelLimiter(Supplier<Bucket> newIpBucket, Bucket globalBucket, long maxClients, Duration idleExpiry) {
         this.newIpBucket = newIpBucket;
         this.globalBucket = globalBucket;
         this.ipBuckets = Caffeine.newBuilder()
@@ -37,7 +37,7 @@ class TwoLevelLimiter {
     }
 
     /** Charges {@code amount} to the client's limit and the shared one, or to neither. */
-    Optional<LimitRejection> tryConsume(String ip, long amount) {
+    public Optional<LimitRejection> tryConsume(String ip, long amount) {
         Bucket ipBucket = ipBuckets.get(ip, key -> newIpBucket.get());
         ConsumptionProbe ipProbe = ipBucket.tryConsumeAndReturnRemaining(amount);
         if (!ipProbe.isConsumed()) {
@@ -53,11 +53,11 @@ class TwoLevelLimiter {
     }
 
     /** What the client has left, or empty if the client has not been seen since its bucket was forgotten. */
-    Optional<BucketState> clientState(String ip) {
+    public Optional<BucketState> clientState(String ip) {
         return Optional.ofNullable(ipBuckets.getIfPresent(ip)).map(TwoLevelLimiter::state);
     }
 
-    BucketState sharedState() {
+    public BucketState sharedState() {
         return state(globalBucket);
     }
 

@@ -18,13 +18,13 @@ public class WatchdogConfig {
     private static final Duration HALT_AFTER = Duration.ofSeconds(60);
 
     @Bean
-    SelfProbeWatchdog selfProbeWatchdog(WatchdogProperties properties, ProcessTerminator terminator,
-                                        MeterRegistry meterRegistry) {
+    public SelfProbeWatchdog selfProbeWatchdog(WatchdogProperties properties, ProcessTerminator terminator,
+                                               MeterRegistry meterRegistry) {
         return new SelfProbeWatchdog(properties, terminator, meterRegistry);
     }
 
     @Bean
-    ProcessTerminator processTerminator(ConfigurableApplicationContext context) {
+    public ProcessTerminator processTerminator(ConfigurableApplicationContext context) {
         return new ExitingProcessTerminator(context, HALT_AFTER);
     }
 }

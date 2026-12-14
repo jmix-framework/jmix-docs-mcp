@@ -14,15 +14,15 @@ import java.util.function.Supplier;
  *
  * @param closeWait connections of the main port in CLOSE-WAIT, or -1 if unknown (not Linux)
  */
-record ServerLoad(long connections, int maxConnections, int busyThreads, int maxThreads, long closeWait) {
+public record ServerLoad(long connections, int maxConnections, int busyThreads, int maxThreads, long closeWait) {
 
     /** Tomcat accepts no more connections. */
-    boolean connectionsFull() {
+    public boolean connectionsFull() {
         return maxConnections > 0 && connections >= maxConnections;
     }
 
     /** Every request thread is busy, mostly with tool calls waiting for the backend. */
-    boolean threadsFull() {
+    public boolean threadsFull() {
         return maxThreads > 0 && busyThreads >= maxThreads;
     }
 
@@ -32,7 +32,7 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
      * 10% is not normal churn. Unknown counts as leaked, so without the information the watchdog restarts as it
      * would for any connection limit.
      */
-    boolean connectionsLeaked() {
+    public boolean connectionsLeaked() {
         return closeWait < 0 || closeWait * 10 > connections;
     }
 
@@ -41,7 +41,7 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
      * is reached by clients that are still there. A restart would only drop every session, and clients would come
      * back to the same load.
      */
-    boolean overloaded() {
+    public boolean overloaded() {
         return threadsFull() && !connectionsFull() || connectionsFull() && !connectionsLeaked();
     }
 
@@ -53,7 +53,7 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
     }
 
     /** Reads the load of the given server, or returns {@code null} if it is not a Tomcat with a known executor. */
-    static Supplier<ServerLoad> readerFor(WebServer webServer) {
+    public static Supplier<ServerLoad> readerFor(WebServer webServer) {
         if (!(webServer instanceof TomcatWebServer tomcat)
                 || !(tomcat.getTomcat().getConnector().getProtocolHandler() instanceof AbstractProtocol<?> protocol)) {
             return () -> null;

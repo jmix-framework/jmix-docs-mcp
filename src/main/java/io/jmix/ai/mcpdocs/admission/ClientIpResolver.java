@@ -16,7 +16,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 @Component
 public class ClientIpResolver {
 
-    static final String UNKNOWN = "unknown";
+    private static final String UNKNOWN = "unknown";
 
     public String currentClientIp() {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
