@@ -197,10 +197,6 @@ public class McpTestClient implements AutoCloseable {
         return sessionId;
     }
 
-    public String getClientIp() {
-        return "127.0.0.1";
-    }
-
     @Override
     public void close() {
         logger.debug("Closing MCP test client");

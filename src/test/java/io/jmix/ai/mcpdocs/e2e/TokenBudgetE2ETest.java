@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,6 +19,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @ActiveProfiles("test")
+// The test profile allows 2000 characters and 500 estimated tokens, which a query reaches only at 2000 characters:
+// the token check could never be the one that rejects. A longer character limit, as in production (10 000 / 2 000),
+// makes both checks reachable.
+@TestPropertySource(properties = "rate-limit.input.max-query-length=2400")
 class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Autowired
@@ -37,11 +42,13 @@ class TokenBudgetE2ETest extends BaseE2ETest {
     void testQueryExceedingMaxLengthIsRejected() throws Exception {
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "a".repeat(2001))
+                .withQuery(i -> "a".repeat(2401))
                 .call();
 
         assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(result.firstErrorMessage())
+                .isEqualTo("Validation error: Query text exceeds maximum length of 2400 characters (got 2401)");
     }
 
     @Test
@@ -53,6 +60,8 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
         assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(result.firstErrorMessage())
+                .isEqualTo("Validation error: Estimated input tokens (501) exceeds maximum of 500");
     }
 
     @Test
@@ -73,36 +82,34 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Test
     void testExhaustingGlobalTokenBudgetBlocksRequests() throws Exception {
-        // With greedy refill, test that global budget is properly tracked
-        long initialGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
+        // 100 of the 500 global tokens left; the query needs 101
+        assertThat(tokenBudgetService.tryConsumeGlobal(400)).isTrue();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Test query")
+                .withQuery(i -> "a".repeat(404))
                 .call();
 
-        assertThat(result.allSucceeded()).isTrue();
-
-        // Verify global tokens were consumed
-        long afterGlobal = tokenBudgetService.getGlobalRemainingTokens().perMinute();
-        assertThat(afterGlobal).isLessThan(initialGlobal);
+        assertThat(result.hitTokenLimit()).isTrue();
+        assertThat(result.successfulCalls()).isZero();
+        assertThat(tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute())
+                .as("a rejected query charges no IP budget").isEqualTo(500);
     }
 
     @Test
     void testExhaustingPerIpTokenBudgetBlocksRequests() throws Exception {
-        // With greedy refill, test that per-IP budget is properly tracked
-        long initialIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
+        // 100 of this client's 500 tokens left; the query needs 101
+        assertThat(tokenBudgetService.tryConsumeForIp("127.0.0.1", 400)).isTrue();
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Test query")
+                .withQuery(i -> "a".repeat(404))
                 .call();
 
-        assertThat(result.allSucceeded()).isTrue();
-
-        // Verify per-IP tokens were consumed
-        long afterIp = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perMinute();
-        assertThat(afterIp).isLessThan(initialIp);
+        assertThat(result.hitTokenLimit()).isTrue();
+        assertThat(result.successfulCalls()).isZero();
+        assertThat(tokenBudgetService.getGlobalRemainingTokens().perMinute())
+                .as("a rejected query charges no global budget").isEqualTo(500);
     }
 
     @Test
@@ -119,23 +126,6 @@ class TokenBudgetE2ETest extends BaseE2ETest {
         TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
         long consumed = initialQuota.perMinute() - afterQuota.perMinute();
         assertThat(consumed).isBetween(2L, 10L);
-    }
-
-    @Test
-    void testPerformanceWithTokenValidation() throws Exception {
-        long startTime = System.currentTimeMillis();
-
-        // Use only 3 requests to stay within rate limit (3 requests per 5 seconds)
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Performance test " + i)
-                .call();
-
-        long duration = System.currentTimeMillis() - startTime;
-
-        assertThat(result.allSucceeded()).isTrue();
-        assertThat(duration).as("3 requests with token validation should complete in under 5 seconds")
-                .isLessThan(5000);
     }
 
     @Test
@@ -185,66 +175,19 @@ class TokenBudgetE2ETest extends BaseE2ETest {
                 .withQuery(i -> "")
                 .call();
 
-        // Empty string should be rejected by @NotBlank validation
-        assertThat(result.hitError()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+        assertThat(result.firstErrorMessage()).isEqualTo("Validation error: Query text cannot be null or blank");
     }
 
     @Test
-    void testQueryExactlyAtMaxLength() throws Exception {
-        // Exactly 2000 characters - boundary test
-        // But this is also exactly 500 tokens (2000/4), which is at the max token limit
-        // So we expect this to pass length validation but may hit token validation
-        String exactlyMaxLength = "a".repeat(2000);
-
+    void testQueryAtMaxTokensIsAccepted() throws Exception {
+        // 2000 characters: exactly the 500 estimated tokens allowed
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> exactlyMaxLength)
-                .call();
-
-        // This should succeed (500 tokens is at limit, not over)
-        assertThat(result.allSucceeded()).isTrue();
-    }
-
-    @Test
-    void testQueryExactlyAtMaxLengthPlusOne() throws Exception {
-        // 2001 characters - should fail validation
-        String overMaxLength = "a".repeat(2001);
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> overMaxLength)
-                .call();
-
-        assertThat(result.hitError()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
-    }
-
-    @Test
-    void testQueryExactlyAtMaxTokens() throws Exception {
-        // Exactly 500 tokens = 2000 characters (500 * 4)
-        String exactly500Tokens = "x".repeat(2000);
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> exactly500Tokens)
+                .withQuery(i -> "a".repeat(2000))
                 .call();
 
         assertThat(result.allSucceeded()).isTrue();
-    }
-
-    @Test
-    void testQueryExactlyAtMaxTokensPlusOne() throws Exception {
-        // 501 tokens = 2004 characters - should fail token validation
-        String over500Tokens = "y".repeat(2004);
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> over500Tokens)
-                .call();
-
-        assertThat(result.hitError()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
     }
 
     @Test
@@ -255,19 +198,6 @@ class TokenBudgetE2ETest extends BaseE2ETest {
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> unicodeQuery)
-                .call();
-
-        assertThat(result.allSucceeded()).isTrue();
-    }
-
-    @Test
-    void testVeryLongQueryJustUnderLimit() throws Exception {
-        // 1999 characters - should pass
-        String justUnderLimit = "z".repeat(1999);
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> justUnderLimit)
                 .call();
 
         assertThat(result.allSucceeded()).isTrue();

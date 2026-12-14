@@ -23,14 +23,6 @@ public class McpResponse {
         return root.has("error");
     }
 
-    public String getErrorMessage() {
-        if (!hasError()) {
-            return null;
-        }
-        JsonNode error = root.get("error");
-        return error.has("message") ? error.get("message").asString() : error.toString();
-    }
-
     protected JsonNode getResult() {
         return root.get("result");
     }
@@ -66,9 +58,6 @@ public class McpResponse {
                     .orElse(null);
         }
 
-        public boolean hasTool(String name) {
-            return findTool(name) != null;
-        }
     }
 
     /**
@@ -128,11 +117,6 @@ public class McpResponse {
                     .map(Content::getText)
                     .findFirst()
                     .orElse(null);
-        }
-
-        public boolean containsText(String substring) {
-            String text = getTextContent();
-            return text != null && text.contains(substring);
         }
 
         /**

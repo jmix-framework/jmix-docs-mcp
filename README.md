@@ -34,10 +34,6 @@ sequenceDiagram
 
 ```
 
-## Flow Overview(png)
-![schema.png](resources/schema.png)
-
-
 ## MCP Tool
 
 MCP contract (conceptual):

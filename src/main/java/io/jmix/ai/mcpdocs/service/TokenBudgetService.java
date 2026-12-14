@@ -119,10 +119,6 @@ public class TokenBudgetService {
     /** Remaining tokens in each window. */
     public record TokenQuota(long perMinute, long perHour, long perDay) {
 
-        public long getMinimum() {
-            return Math.min(perMinute, Math.min(perHour, perDay));
-        }
-
         @Override
         public String toString() {
             return String.format("%d/min, %d/hour, %d/day", perMinute, perHour, perDay);

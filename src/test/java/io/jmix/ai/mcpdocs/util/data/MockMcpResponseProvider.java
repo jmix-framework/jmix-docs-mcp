@@ -20,16 +20,6 @@ public class MockMcpResponseProvider {
             )
             .asJson();
 
-    public static final String ENTITY_LISTENERS_RESPONSE = MockSearchResult.create()
-            .addItem(
-                    "Entity Listeners",
-                    "https://docs.jmix.io/jmix/data-model/entity-listeners.html",
-                    "Entity listeners are used to handle entity lifecycle events..."
-            )
-            .asJson();
-
-    public static final String EMPTY_RESPONSE = MockSearchResult.create().asJson();
-
     private MockMcpResponseProvider() {
         // Utility class
     }

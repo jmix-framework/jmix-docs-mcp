@@ -25,7 +25,6 @@ public class SequentialMcpCaller {
     private String toolName = "search-jmix-docs";
     private int iterations = 1;
     private Function<Integer, String> queryGenerator = i -> "Test query " + i;
-    private Function<Integer, Map<String, Object>> argsGenerator = null;
 
     private SequentialMcpCaller(McpTestClient client) {
         this.client = client;
@@ -56,11 +55,6 @@ public class SequentialMcpCaller {
         return this;
     }
 
-    public SequentialMcpCaller withArgs(Function<Integer, Map<String, Object>> argsGenerator) {
-        this.argsGenerator = argsGenerator;
-        return this;
-    }
-
     public McpCallResult call() throws Exception {
         int successfulCalls = 0;
         int failedCalls = 0;
@@ -76,12 +70,7 @@ public class SequentialMcpCaller {
         try {
             for (int i = 0; i < iterations; i++) {
                 try {
-                    Map<String, Object> args;
-                    if (argsGenerator != null) {
-                        args = argsGenerator.apply(i);
-                    } else {
-                        args = Map.of("queryText", queryGenerator.apply(i));
-                    }
+                    Map<String, Object> args = Map.of("queryText", queryGenerator.apply(i));
 
                     McpResponse.ToolCallResponse response = client.callTool(toolName, args);
 
@@ -113,7 +102,9 @@ public class SequentialMcpCaller {
                         hitError = true;
                         if (firstFailureIndex == null) {
                             firstFailureIndex = i;
-                            firstErrorMessage = response.hasError() ? "Response has error field" : "Error in response content";
+                            // the tool's own text only for a tool error (isError), so that tests can tell which check rejected
+                            firstErrorMessage = response.hasToolError() ? content
+                                    : "not a tool error: " + (content != null ? content : "JSON-RPC error");
                         }
                     }
                 } else {
@@ -200,10 +191,6 @@ public class SequentialMcpCaller {
 
         public boolean hitError() {
             return hitError;
-        }
-
-        public boolean hitAnyLimit() {
-            return hitRateLimit || hitTokenLimit;
         }
 
         public String firstErrorMessage() {

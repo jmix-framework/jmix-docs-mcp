@@ -100,15 +100,6 @@ class TokenBudgetServiceTest {
     }
 
     @Test
-    void testQuotaMinimumReturnsLowestValue() {
-        tokenBudgetService.tryConsumeGlobal(100);
-
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
-        assertThat(quota.getMinimum()).isEqualTo(400);  // Per-minute is lowest
-    }
-
-
-    @Test
     void testEmptyQueryConsumesZeroTokens() {
         TokenBudgetService.TokenQuota beforeQuota = tokenBudgetService.getGlobalRemainingTokens();
 
@@ -205,23 +196,10 @@ class TokenBudgetServiceTest {
 
     @Test
     void testExactCharacterLimitBoundaryIsAccepted() {
-        // Exactly 2000 characters - should pass character length validation
-        // But might fail token budget if 2000 chars = 500 tokens > per-minute budget
-        // So use smaller query that's within both limits
-        String exactLimit = "a".repeat(400);  // 400 chars = 100 tokens, within budget
-        jmixDocsTool.search(exactLimit, null, null, null);  // Should not throw
-    }
+        // Exactly the 2000-character limit; its 500 estimated tokens fit the input limit and the budgets (500)
+        McpSchema.CallToolResult result = jmixDocsTool.search("a".repeat(2000), null, null, null);
 
-    @Test
-    void testOnePastLimitIsRejected() {
-        String overLimit = "a".repeat(2001);
-
-        McpSchema.CallToolResult result = jmixDocsTool.search(overLimit, null, null, null);
-
-        assertThat(result.isError()).isTrue();
-        McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent.text()).contains("Validation error")
-                .contains("exceeds maximum length");
+        assertThat(result.isError()).as("%s", result.content()).isFalse();
     }
 
     @Test

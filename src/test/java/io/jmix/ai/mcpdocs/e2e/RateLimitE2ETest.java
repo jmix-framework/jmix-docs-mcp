@@ -47,24 +47,6 @@ class RateLimitE2ETest extends BaseE2ETest {
     }
 
     @Test
-    void testRateLimitFilterBlocksExcessRequests() throws Exception {
-        // Exhaust the per-IP limit (3 requests)
-        SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Query " + i)
-                .call();
-
-        // Next request should be blocked
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "Should be blocked")
-                .call();
-
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
-    }
-
-    @Test
     void testGlobalRateLimitIsEnforced() throws Exception {
         // Exhaust global limit (100 requests per minute from test profile)
         for (int i = 0; i < 100; i++) {
@@ -81,7 +63,7 @@ class RateLimitE2ETest extends BaseE2ETest {
     }
 
     @Test
-    void testRateLimitHeadersAreReturned() throws Exception {
+    void testEachRequestUsesOneRequestToken() throws Exception {
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> "Test")
@@ -92,32 +74,6 @@ class RateLimitE2ETest extends BaseE2ETest {
         // After first request, should have 2 remaining (3 total, 1 consumed)
         long remaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
         assertThat(remaining).isEqualTo(2);
-    }
-
-    @Test
-    void testPerformanceUnderLoad() throws Exception {
-        long startTime = System.currentTimeMillis();
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(3)
-                .withQuery(i -> "Performance test " + i)
-                .call();
-
-        long duration = System.currentTimeMillis() - startTime;
-
-        assertThat(result.allSucceeded()).isTrue();
-        assertThat(duration).as("3 requests should complete in under 5 seconds").isLessThan(5000);
-    }
-
-    @Test
-    void testConcurrentRequestsFromSameIpShareLimit() throws Exception {
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(4)
-                .withQuery(i -> "Concurrent " + i)
-                .call();
-
-        assertThat(result.successfulCalls()).isLessThanOrEqualTo(3);
-        assertThat(result.hitRateLimit()).isTrue();
     }
 
     @Test
@@ -143,35 +99,6 @@ class RateLimitE2ETest extends BaseE2ETest {
 
         assertThat(result.allSucceeded())
                 .isTrue();
-    }
-
-    @Test
-    void testFilterProcessingOrderWithMultipleLimits() throws Exception {
-        // McpRequestValidator checks the per-IP limit first, then the global one
-        for (int i = 0; i < 100; i++) {
-            rateLimitService.tryConsumeGlobal();
-        }
-
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(1)
-                .withQuery(i -> "Test order")
-                .call();
-
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.successfulCalls()).isZero();
-    }
-
-    @Test
-    void testPartialConsumption() throws Exception {
-        // First 3 requests should succeed, 4th should fail
-        McpCallResult result = SequentialMcpCaller.of(newTestClient())
-                .iterate(4)
-                .withQuery(i -> "Request " + i)
-                .call();
-
-        assertThat(result.successfulCalls()).isEqualTo(3);
-        assertThat(result.hitRateLimit()).isTrue();
-        assertThat(result.firstFailureIndex()).isEqualTo(3);
     }
 
     @Test

@@ -27,10 +27,21 @@ import static org.mockito.Mockito.when;
  * Tests the full flow: Streamable HTTP connection -> initialize -> tools/list -> tools/call
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+@DirtiesContext
 @ActiveProfiles("test")
+// One context for the class: the tests check the protocol, not the limits, so the limits are set high enough
+// that the tests in this class cannot run into each other's usage
 @TestPropertySource(properties = {
-        "rate-limit.ip.capacity=20"  // Higher limit for E2E tests with multiple connections
+        "rate-limit.ip.capacity=1000",
+        "rate-limit.ip.refill-tokens=1000",
+        "rate-limit.global.capacity=1000",
+        "rate-limit.global.refill-tokens=1000",
+        "rate-limit.tokens.ip.per-minute=1000000",
+        "rate-limit.tokens.ip.per-hour=1000000",
+        "rate-limit.tokens.ip.per-day=1000000",
+        "rate-limit.tokens.global.per-minute=1000000",
+        "rate-limit.tokens.global.per-hour=1000000",
+        "rate-limit.tokens.global.per-day=1000000"
 })
 class McpProtocolE2ETest extends BaseE2ETest {
 
@@ -321,13 +332,8 @@ class McpProtocolE2ETest extends BaseE2ETest {
 
         try (client) {
             client.connect();
-            // List tools twice (stay within rate limit of 3 requests per 5 seconds)
-            // Note: connect() makes requests too (initialize + initialized notification)
+            // Only tool calls count against the rate limit, so listing twice needs no pause
             McpResponse.ToolListResponse first = client.listTools();
-
-            // Wait to avoid rate limit (connect() already used 2 requests)
-            Thread.sleep(6000);
-
             McpResponse.ToolListResponse second = client.listTools();
 
             // Compare tool names (Tool class doesn't implement equals())
