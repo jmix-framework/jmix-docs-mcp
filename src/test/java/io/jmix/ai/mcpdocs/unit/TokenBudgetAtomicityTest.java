@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TokenBudgetAtomicityTest {
 
-    private final TokenBudgetService service = new TokenBudgetService(properties(500, 5_000, 50_000));
+    // The day is the tight window: it refills about 0.006 tokens/s, so slow threads cannot change the outcome
+    private final TokenBudgetService service = new TokenBudgetService(properties(1_000_000, 1_000_000, 500));
 
     @Test
     void concurrentQueriesCannotOverdrawTheBudget() throws Exception {
@@ -47,9 +48,10 @@ class TokenBudgetAtomicityTest {
         // Room for exactly one more query of 10 tokens, charged once in every window
         assertThat(accepted).hasValue(1);
         TokenBudgetService.TokenQuota quota = service.getGlobalRemainingTokens();
-        assertThat(quota.perMinute()).isLessThan(10);
-        assertThat(quota.perHour()).isBetween(4_500L, 4_509L);
-        assertThat(quota.perDay()).isBetween(49_500L, 49_509L);
+        assertThat(quota.perDay()).isZero();
+        // the wide windows were charged too (they refill fast, so only below capacity is stable)
+        assertThat(quota.perMinute()).isLessThan(1_000_000);
+        assertThat(quota.perHour()).isLessThan(1_000_000);
     }
 
     @Test
@@ -57,8 +59,9 @@ class TokenBudgetAtomicityTest {
         assertThat(service.tryConsumeForIp("10.0.0.1", 600)).isFalse();
 
         TokenBudgetService.TokenQuota quota = service.getRemainingTokensForIp("10.0.0.1");
-        assertThat(quota.perHour()).isEqualTo(5_000);
-        assertThat(quota.perDay()).isEqualTo(50_000);
+        assertThat(quota.perMinute()).isEqualTo(1_000_000);
+        assertThat(quota.perHour()).isEqualTo(1_000_000);
+        assertThat(quota.perDay()).isEqualTo(500);
     }
 
     @Test
@@ -68,9 +71,9 @@ class TokenBudgetAtomicityTest {
         service.refundForIp("10.0.0.2", 300);
 
         TokenBudgetService.TokenQuota quota = service.getRemainingTokensForIp("10.0.0.2");
-        assertThat(quota.perMinute()).isEqualTo(500);
-        assertThat(quota.perHour()).isEqualTo(5_000);
-        assertThat(quota.perDay()).isEqualTo(50_000);
+        assertThat(quota.perMinute()).isEqualTo(1_000_000);
+        assertThat(quota.perHour()).isEqualTo(1_000_000);
+        assertThat(quota.perDay()).isEqualTo(500);
     }
 
     private static RateLimitProperties properties(int perMinute, int perHour, int perDay) {

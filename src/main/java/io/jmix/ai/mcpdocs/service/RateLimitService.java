@@ -105,7 +105,8 @@ public class RateLimitService {
 
     /**
      * Gives back the token that {@link #tryConsumeForIp} took, when the request is rejected by the global limit
-     * afterwards: an IP should not lose its quota because the server as a whole is busy.
+     * afterwards: an IP should not lose its quota because the server as a whole is busy. Under concurrent requests
+     * of the same IP at the limit, this can be off by the refunded token; that is accepted for an abuse limit.
      */
     public void refundForIp(String ipAddress) {
         Bucket bucket = ipBucketCache.getIfPresent(ipAddress);

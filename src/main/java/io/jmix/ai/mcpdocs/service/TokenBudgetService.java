@@ -66,7 +66,9 @@ public class TokenBudgetService {
 
     /**
      * Gives back tokens that {@link #tryConsumeForIp} charged, when the query is rejected by the global budget
-     * afterwards. Each window is refilled by the same amount, but never above its capacity.
+     * afterwards. Each window is refilled by the same amount, but never above its capacity. Under concurrent
+     * queries of the same IP at the limit, this can be off by the refunded tokens; that is accepted for an abuse
+     * limit.
      */
     public void refundForIp(String ipAddress, int tokens) {
         Bucket bucket = ipBuckets.getIfPresent(ipAddress);

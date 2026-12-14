@@ -223,7 +223,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         long ipRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
         assertThat(ipRemaining).isEqualTo(3);
 
-        // Request should fail on global check (before IP check)
+        // Request passes the per-IP check, fails on the global one, and gets its per-IP token back
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
                 .withQuery(i -> "Global blocks first")
@@ -257,9 +257,11 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         tokenBudgetService.tryConsumeGlobal(500);
         long ipBefore = tokenBudgetService.getRemainingTokensForIp("127.0.0.1").perHour();
 
+        // 400 estimated tokens: the global minute window refills about 8 tokens/s, so the query stays rejected
+        // even if connecting the client takes a while
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "Rejected by the global token budget")
+                .withQuery(i -> "a".repeat(1_600))
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();

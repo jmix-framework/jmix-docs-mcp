@@ -48,8 +48,8 @@ public class SseCompatibilityConfig {
     record SseServerHolder(WebMvcSseServerTransportProvider transport, McpSyncServer server) {
 
         /**
-         * Closes the legacy SSE sessions and stops their keep-alive pings when the context closes. Without it the
-         * server and its scheduler outlive the context.
+         * Closes the legacy SSE server when the context closes: its remaining sessions and their keep-alive pings.
+         * Open streams themselves end earlier, when the web server shuts down.
          */
         void close() {
             server.closeGracefully();
