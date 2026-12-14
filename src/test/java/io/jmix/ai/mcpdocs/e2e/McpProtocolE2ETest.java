@@ -133,6 +133,23 @@ class McpProtocolE2ETest extends BaseE2ETest {
     }
 
     @Test
+    void testInternalFailureIsReportedWithoutItsDetails() throws Exception {
+        when(searchService.search(anyString(), any()))
+                .thenThrow(new IllegalStateException("secret detail at SomeClass.java:42"));
+
+        McpTestClient client = newTestClient();
+
+        try (client) {
+            client.connect();
+            McpResponse.ToolCallResponse result = client.callTool("search-jmix-docs",
+                    Map.of("queryText", "Jmix DataGrid"));
+
+            assertThat(result.hasToolError()).isTrue();
+            assertThat(result.getTextContent()).isEqualTo("Error: Internal error.");
+        }
+    }
+
+    @Test
     void testMultipleSequentialToolCalls() throws Exception {
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(3)

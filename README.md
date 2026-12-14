@@ -163,7 +163,7 @@ Key metrics, tagged `application="mcp-docs"`:
 | Metric | Meaning |
 |--------|---------|
 | `tomcat_connections_current_connections`, `tomcat_threads_busy_threads` | connections and request threads in use, against their configured maximums |
-| `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`, `backend_rejected`, `backend_error`, `backend_unreachable`, `error` |
+| `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`; `backend_rejected` (400/422, the client's input); `backend_error` (other errors, redirects, or a body that is not a search result); `backend_unreachable` (refused, unknown host, timeout); `error` (a failure in this server) |
 | `http_client_requests_seconds_count{uri="/api/v2/search"}` | requests to the AI backend by HTTP status |
 | `mcp_tcp_close_wait_connections` | sockets of the main port in CLOSE-WAIT |
 | `mcp_watchdog_consecutive_failures` | failed self-probes in a row |
