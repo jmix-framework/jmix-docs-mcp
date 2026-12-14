@@ -47,7 +47,7 @@ class RateLimitE2ETest extends BaseE2ETest {
     }
 
     @Test
-    void testRateLimitBlocksExcessRequests() throws Exception {
+    void testRateLimitFilterBlocksExcessRequests() throws Exception {
         // Exhaust the per-IP limit (3 requests)
         SequentialMcpCaller.of(newTestClient())
                 .iterate(3)

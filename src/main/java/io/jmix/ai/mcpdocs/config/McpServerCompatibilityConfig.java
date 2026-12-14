@@ -50,27 +50,33 @@ public class McpServerCompatibilityConfig {
      * after which every new client gets 503. Sessions with no client request (keep-alive ping replies
      * included) for this long are closed; clients then get 404 and re-initialize.
      * <p>
-     * Also checks the keep-alive interval, which the SDK passes to {@code Flux.interval} unchecked (a zero period
-     * would make the keep-alive scheduler spin), and that the idle timeout is longer: otherwise sessions whose
-     * clients are idle but still connected would be closed between two pings.
+     * When the Streamable HTTP transport is built, so only with that protocol, startup also fails on a keep-alive
+     * interval under a millisecond, which the SDK passes to {@code Flux.interval} unchecked (a zero period would make
+     * the keep-alive scheduler spin), and on an idle timeout not longer than the keep-alive interval: sessions of
+     * clients that are idle but still connected would be closed between two pings.
      */
     @Bean
     McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> sessionIdleTimeoutCustomizer(
-            @Value("${mcp.server.streamable-http.session-idle-timeout}") Duration sessionIdleTimeout,
+            @Value("${mcp.server.streamable-http.session-idle-timeout:30m}") Duration sessionIdleTimeout,
             ObjectProvider<McpServerStreamableHttpProperties> streamableProperties) {
+        return builder -> {
+            McpServerStreamableHttpProperties streamable = streamableProperties.getIfAvailable();
+            checkSessionIdleTimeout(sessionIdleTimeout, streamable != null ? streamable.getKeepAliveInterval() : null);
+            logger.info("Streamable HTTP session idle timeout: {}", sessionIdleTimeout);
+            builder.sessionIdleTimeout(sessionIdleTimeout);
+        };
+    }
+
+    static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
         DurationSettings.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
-        McpServerStreamableHttpProperties streamable = streamableProperties.getIfAvailable();
-        Duration keepAlive = streamable != null ? streamable.getKeepAliveInterval() : null;
-        if (keepAlive != null) {
-            DurationSettings.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
-            if (sessionIdleTimeout.compareTo(keepAlive) <= 0) {
-                throw new IllegalArgumentException("mcp.server.streamable-http.session-idle-timeout (" + sessionIdleTimeout
-                        + ") must be longer than spring.ai.mcp.server.streamable-http.keep-alive-interval ("
-                        + keepAlive + ")");
-            }
+        if (keepAlive == null) {
+            return;
         }
-        logger.info("Streamable HTTP session idle timeout: {}", sessionIdleTimeout);
-        return builder -> builder.sessionIdleTimeout(sessionIdleTimeout);
+        DurationSettings.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
+        if (sessionIdleTimeout.compareTo(keepAlive) <= 0) {
+            throw new IllegalArgumentException("mcp.server.streamable-http.session-idle-timeout (" + sessionIdleTimeout
+                    + ") must be longer than spring.ai.mcp.server.streamable-http.keep-alive-interval (" + keepAlive + ")");
+        }
     }
 
     /**

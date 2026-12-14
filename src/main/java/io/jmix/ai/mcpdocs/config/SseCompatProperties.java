@@ -15,7 +15,8 @@ public class SseCompatProperties {
      * Interval of MCP ping messages sent over open SSE streams. The SDK opens SSE streams
      * without an async timeout, so without periodic writes a stream whose client has gone
      * away is never detected and its socket stays in CLOSE_WAIT forever.
-     * {@code null} disables keep-alive; zero or negative values are rejected.
+     * Must be at least 1ms. {@code null} disables keep-alive, which only code can set: an empty property value
+     * keeps the default.
      */
     private Duration keepAliveInterval = Duration.ofSeconds(30);
 
