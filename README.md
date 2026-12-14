@@ -224,21 +224,29 @@ From the moment the server stops answering to the restart takes about 1.5 to 3 m
 
 ## Reverse proxy (nginx)
 
-Production traffic for `docs-mcp.jmix.io` goes through nginx. Its configuration is maintained outside this repository. [`deploy/nginx/docs-mcp.jmix.io.conf`](deploy/nginx/docs-mcp.jmix.io.conf) is the reference it should match:
+Production traffic for `docs-mcp.jmix.io` goes through nginx. Its configuration is maintained outside this repository. [`deploy/nginx/docs-mcp.jmix.io.conf`](deploy/nginx/docs-mcp.jmix.io.conf) is the reference it should match. It was tested with nginx 1.27 in Docker, not against production. Merge its `upstream` and `location` blocks into the production config and keep the existing `listen`/TLS lines.
+
+**Check these first:**
+- **A CDN or load balancer in front of nginx.** If there is one, `$remote_addr` is the CDN's address, so every client would share one rate-limit bucket (300 calls/h). Restore the real client address with the realip module (`set_real_ip_from` with the CDN's ranges, `real_ip_header X-Forwarded-For`, `real_ip_recursive on`) before applying the header settings below.
+- **The nginx version.** `http2 on` needs 1.25.1 or later; older versions use `listen 443 ssl http2;`.
+- **Where nginx runs.**
+  - On the Docker host, it proxies to `127.0.0.1:8080`, through Docker's userland proxy.
+  - In a container on `jmix-ai-network`, it proxies to `jmix-mcp-docs:8080`. nginx resolves that name only when it loads the config, so reload nginx after the app container is recreated. nginx 1.27.3+ can re-resolve instead (`resolve`; see the comments in the file).
 
 | Setting | Why |
 |---------|-----|
-| `proxy_set_header X-Forwarded-For $remote_addr;` | The rate limiter takes the **first** `X-Forwarded-For` entry as the client IP. The common `$proxy_add_x_forwarded_for` keeps the value the client sent first, so any client could choose its own IP and bypass the per-IP limit. |
+| `proxy_set_header X-Forwarded-For $remote_addr;` | The rate limiter takes the **first** `X-Forwarded-For` entry as the client IP. The common `$proxy_add_x_forwarded_for` keeps the value the client sent first, so any client could choose its own IP and bypass the per-IP limit. (Checked: with that setting, a client sending `X-Forwarded-For: 6.6.6.6` was rate-limited as `6.6.6.6`.) |
 | `proxy_buffering off; proxy_cache off; gzip off;` | SSE events and keep-alive pings must pass through as they arrive. |
-| `proxy_read_timeout 120s;` (also `proxy_send_timeout`) | Above the 30s keep-alive interval, and above the ~70s a tool call can take (backend connect 10s + read 60s). |
-| `proxy_connect_timeout 5s;` | When the app stops accepting connections (#12), clients get a quick 504 `while connecting`. |
-| `proxy_http_version 1.1; proxy_set_header Connection "";` with `keepalive` in the upstream | Upstream keep-alive for the short POST requests. |
-| `worker_connections 8192;` and `worker_rlimit_nofile 16384;` | Every open SSE stream holds two nginx connections (client and upstream). The default of 512 or 1024 per worker would run out long before the app's 3000. |
-| Upstream `jmix-mcp-docs:8080` on the Docker network, if possible | Via `127.0.0.1:8080`, Docker's userland proxy accepts connections itself and hides a full accept queue. |
+| `proxy_read_timeout 120s;` (and `proxy_send_timeout`) | Above the 30s keep-alive interval, and above the ~70s a tool call normally takes. A call queued behind busy threads can take longer: the client then gets a 504 while the app may still finish the call. |
+| `proxy_connect_timeout 5s;` | A quick 504 `while connecting`, but only when the app's accept queue overflows and nginx connects to the app directly. Through Docker's userland proxy, or while the queue still has room, the connection succeeds and the client waits for the read timeout instead. |
+| `keepalive 16; keepalive_timeout 30s;` in the upstream, `proxy_http_version 1.1; proxy_set_header Connection "";` | Upstream keep-alive for the short POST requests. The 30s timeout stays below Tomcat's 60s, so nginx never reuses a connection that Tomcat is closing. |
+| `worker_connections 8192;` and `worker_rlimit_nofile 16384;` (minimums) | Every open SSE stream holds two nginx connections (client and upstream). The default of 512 or 1024 per worker would run out long before the app's 3000. |
 
 Only port 8080 is proxied. The management port 8090 (metrics) must never be. `/livez` and `/actuator/health` are available through the proxy for external uptime monitors.
 
-The watchdog cannot restart a JVM that is completely frozen. An external monitor on `https://docs-mcp.jmix.io/livez` covers that case.
+The watchdog cannot restart a JVM that is completely frozen. An external monitor on `https://docs-mcp.jmix.io/livez` at least detects that case.
+
+`docker-compose.yml` publishes port 8080 on all interfaces. Anyone who can reach it directly bypasses nginx and can send any `X-Forwarded-For`. If nginx runs on the same host, publish it on `127.0.0.1:8080:8080` instead; otherwise restrict it with the firewall.
 
 Since #13, healthy SSE streams stay open as long as their clients do, because the keep-alive pings stop nginx's read timeout from cutting them. Expect more long-lived connections than before. `tomcat_connections_current_connections` shows them (see "Monitoring").
 
@@ -253,7 +261,7 @@ When the server stops answering (504 from nginx, failing health checks), the wat
 C=jmix-mcp-docs
 OUT=/var/tmp/mcp-docs-incident-$(date +%Y%m%d-%H%M%S); mkdir -p $OUT
 docker inspect -f 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}} Restarts={{.RestartCount}}' $C > $OUT/state.txt
-docker events --since 2h --until "$(date +%s)" --filter container=$C > $OUT/events.txt  # oom / die / restart events
+docker events --since 24h --until "$(date +%s)" --filter container=$C > $OUT/events.txt  # oom / die / restart; Docker keeps only the last ~256 events
 sudo dmesg -T | grep -iE 'oom|killed process' > $OUT/kernel-oom.txt
 PID=$(docker inspect -f '{{.State.Pid}}' $C)
 if [ "$PID" -gt 0 ]; then
@@ -278,13 +286,13 @@ Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the cont
 | About 200 `http-nio-8080-exec` threads wait for the backend (`NioSocketImpl.timedRead` under `RestClient`); `listen.txt` Recv-Q near 0 | request threads: the backend is slow or hung |
 | `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
 | `events.txt` has `die` with `exitCode=3`, and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
-| `events.txt` has `die` with `exitCode=2`, and `app.log` has "Watchdog: 3 consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
+| `events.txt` has `die` with `exitCode=2`, and `app.log` has "Watchdog: N consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
 | `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
-The nginx error log helps too.
-- `upstream timed out ... while connecting` means the server is not accepting connections (connection limit or file descriptors).
-- `... while reading response header` means it accepted the connection but did not answer (request threads).
-- Caveat: if nginx reaches the app through the published port on `127.0.0.1`, Docker's userland proxy accepts the connection first. Then a full accept queue also shows as `reading response header`.
+The nginx error log helps too, but only together with the files above:
+- `connect() failed (111: Connection refused)` means the app is down or restarting.
+- `upstream timed out ... while connecting` means the app's accept queue overflowed: the connection limit was hit, or file descriptors ran out.
+- `upstream timed out ... while reading response header` means the connection was accepted but not answered in 120s. That happens when request threads are all busy. It also happens at the connection limit while the accept queue still has room, and whenever nginx goes through Docker's userland proxy, which accepts every connection itself. So it alone does not tell which limit was hit.
 
 ## Notes
 
