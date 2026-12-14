@@ -6,8 +6,8 @@ import io.jmix.ai.mcpdocs.service.SearchOptions;
 import io.jmix.ai.mcpdocs.validation.McpError;
 import io.jmix.ai.mcpdocs.validation.McpRequestValidator;
 import io.modelcontextprotocol.spec.McpSchema;
-import org.springaicommunity.mcp.annotation.McpTool;
-import org.springaicommunity.mcp.annotation.McpToolParam;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;

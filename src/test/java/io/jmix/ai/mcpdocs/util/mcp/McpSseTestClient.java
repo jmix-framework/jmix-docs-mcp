@@ -1,7 +1,7 @@
 package io.jmix.ai.mcpdocs.util.mcp;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import io.jmix.ai.mcpdocs.util.JsonRpcRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +29,7 @@ public class McpSseTestClient implements AutoCloseable {
     private final String baseUrl;
     private final String sseEndpoint;
     private final String messageEndpoint;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
     private final HttpClient httpClient;
     private String sessionId;
     private final BlockingQueue<SseEvent> eventQueue;
@@ -44,7 +44,7 @@ public class McpSseTestClient implements AutoCloseable {
         this.baseUrl = baseUrl;
         this.sseEndpoint = sseEndpoint;
         this.messageEndpoint = messageEndpoint;
-        this.objectMapper = new ObjectMapper();
+        this.objectMapper = new JsonMapper();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -158,10 +158,10 @@ public class McpSseTestClient implements AutoCloseable {
             try {
                 JsonNode json = objectMapper.readTree(event.data);
                 if (json.has("sessionId")) {
-                    return json.get("sessionId").asText();
+                    return json.get("sessionId").asString();
                 }
                 if (json.has("result") && json.get("result").has("sessionId")) {
-                    return json.get("result").get("sessionId").asText();
+                    return json.get("result").get("sessionId").asString();
                 }
             } catch (Exception ignored) {
             }
@@ -224,7 +224,7 @@ public class McpSseTestClient implements AutoCloseable {
 
             try {
                 JsonNode json = objectMapper.readTree(event.data);
-                if (json.has("id") && json.get("id").asText().equals(id)) {
+                if (json.has("id") && json.get("id").asString().equals(id)) {
                     if (json.has("error")) {
                         throw new RuntimeException("RPC error: " + json.get("error"));
                     }

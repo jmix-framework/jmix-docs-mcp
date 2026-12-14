@@ -1,7 +1,7 @@
 package io.jmix.ai.mcpdocs.util.mcp;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,7 +12,7 @@ import java.util.List;
  */
 public class MockSearchResult {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final JsonMapper OBJECT_MAPPER = new JsonMapper();
 
     private final List<SearchItem> items = new ArrayList<>();
 
@@ -28,7 +28,7 @@ public class MockSearchResult {
     public String asJson() {
         try {
             return OBJECT_MAPPER.writeValueAsString(items);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new RuntimeException("Failed to serialize mock response", e);
         }
     }
