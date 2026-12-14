@@ -7,7 +7,20 @@ package io.jmix.ai.mcpdocs.service;
  */
 public class BackendRequestException extends RuntimeException {
 
-    public BackendRequestException(String message, Throwable cause) {
+    private final int statusCode;
+
+    public BackendRequestException(String message, int statusCode, Throwable cause) {
         super(message, cause);
+        this.statusCode = statusCode;
+    }
+
+    /** HTTP status of the backend response. */
+    public int getStatusCode() {
+        return statusCode;
+    }
+
+    /** The backend refused this particular request (4xx), as opposed to failing itself. */
+    public boolean isRejection() {
+        return statusCode >= 400 && statusCode < 500;
     }
 }

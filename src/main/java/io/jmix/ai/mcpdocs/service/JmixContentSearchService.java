@@ -44,7 +44,7 @@ public class JmixContentSearchService {
                     .retrieve()
                     .body(String.class);
         } catch (RestClientResponseException e) {
-            throw new BackendRequestException(describeBackendError(e), e);
+            throw new BackendRequestException(describeBackendError(e), e.getStatusCode().value(), e);
         }
     }
 

@@ -14,7 +14,7 @@ sequenceDiagram
     participant U as User
     participant A as Agent / LLM
     participant MCP as MCP Server (JmixDocsTool)
-    participant Telemetry as McpToolTelemetry + TimedExecutor
+    participant Telemetry as McpToolTelemetry
     participant SearchSvc as JmixContentSearchService
     participant Backend as Jmix AI Backend (/api/v2/search)
     participant VS as Vector Store + Reranker
@@ -189,11 +189,14 @@ The key metrics, all tagged `application="mcp-docs"`:
 | `tomcat_threads_busy_threads` / `tomcat_threads_config_max_threads` | request threads in use (tool calls) against the limit |
 | `jvm_memory_used_bytes{area="heap"}` | heap; each open SSE stream holds about 110 KB |
 | `mcp_tcp_close_wait_connections` | sockets of port 8080 in CLOSE-WAIT: the #12 leak. It is read from the container's own `/proc/net/tcp`, which a host-level node_exporter does not see |
+| `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`, `backend_rejected` (4xx, the client's input), `backend_error` (5xx), `backend_unreachable`, `error` |
+| `http_client_requests_seconds_count{uri="/api/v2/search"}` | requests to the AI backend by HTTP `status` and `outcome` |
 | `mcp_watchdog_consecutive_failures` | failed self-probes in a row |
 | `process_start_time_seconds` | changes on every restart |
 
 [`monitoring/prometheus/mcp-docs-alerts.yml`](monitoring/prometheus/mcp-docs-alerts.yml) holds the alerting rules:
 - the target is down;
+- most tool calls fail because of the AI backend (`McpDocsBackendFailing`, critical). `/livez` and the watchdog check only this server, so a dead or misconfigured backend shows only here;
 - the server restarted;
 - the watchdog probe is failing;
 - connections are near the limit;
@@ -287,6 +290,7 @@ Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the cont
 | `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
 | `events.txt` has `die` with `exitCode=3`, and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
 | `events.txt` has `die` with `exitCode=2`, and `app.log` has "Watchdog: N consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
+| The server answers, but tool calls fail: `app.log` has `[ERROR] Tool` lines marked `backend_unreachable` or `backend_error`, and `McpDocsBackendFailing` fires | not a limit of this server: the AI backend is down or unreachable. Check `JMIX_AI_BACKEND_URL` and the backend container. A restart of this server does not help. |
 | `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
 The nginx error log helps too, but only together with the files above:
@@ -297,6 +301,6 @@ The nginx error log helps too, but only together with the files above:
 ## Notes
 
 * All retrieval, embedding and reranking logic lives in the AI backend.
-* `McpToolTelemetry` + `TimedExecutor` time each tool call and log its start, its parameters, and its result or error with the duration. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`.
+* `McpToolTelemetry` times each tool call, logs it once (start, parameters, outcome, duration) and records it in the `mcp.tool.calls` metric by outcome. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`: backend rejections keep their reason, other failures get a generic text, so internal details such as the backend URL stay in the log.
 
 
