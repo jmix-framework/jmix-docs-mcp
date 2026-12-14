@@ -146,16 +146,18 @@ The application's own settings, with their defaults. Any of them can be set as a
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `rate-limit.ip.capacity` / `refill-tokens` / `refill-duration` | 300 / 300 / 1h | Requests per client IP |
-| `rate-limit.global.capacity` / `refill-tokens` / `refill-duration` | 800 / 800 / 1m | Requests of all clients |
+| `rate-limit.ip.capacity` / `refill-duration` | 300 / 1h | Requests per client IP; all come back at once every refill duration |
+| `rate-limit.global.capacity` / `refill-duration` | 800 / 1m | Requests of all clients |
 | `rate-limit.tokens.ip.per-minute` / `per-hour` / `per-day` | 20 000 / 100 000 / 500 000 | Estimated query tokens per client IP |
 | `rate-limit.tokens.global.per-minute` / `per-hour` / `per-day` | 40 000 / 400 000 / 4 000 000 | Estimated query tokens of all clients |
 | `rate-limit.input.max-query-length` / `max-estimated-input-tokens` | 10 000 / 2 000 | Largest accepted query |
-| `rate-limit.cache.max-size` / `expire-duration` | 10 000 / 1h | Client IPs tracked; an IP unseen this long starts afresh |
+| `rate-limit.cache.max-size` / `expire-duration` | 10 000 / 1h | Client IPs tracked. An IP unseen this long is forgotten and starts again with full limits, its daily token budget included |
 | `mcp.server.streamable-http.session-idle-timeout` | 30m | Closes Streamable HTTP sessions with no client request; must exceed the keep-alive interval (30s) |
 | `mcp.server.sse-compat.enabled` / `keep-alive-interval` | true / 30s | Legacy SSE transport |
 | `mcp.watchdog.enabled` / `initial-delay` / `interval` / `timeout` / `failure-threshold` / `overload-grace` | true / 60s / 30s / 10s / 3 / 10m | Self-healing, see below |
 | `jmix.ai.backend.connect-timeout` / `read-timeout` | 10s / 60s | Calls to the AI backend |
+
+Every value is checked at startup: a zero, a negative value or a timeout under a millisecond stops the server with the name of the setting.
 
 ### Limits
 The limits are set in `application.properties`, `docker-compose.yml` and the settings above:

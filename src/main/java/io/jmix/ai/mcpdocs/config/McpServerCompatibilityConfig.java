@@ -68,11 +68,11 @@ public class McpServerCompatibilityConfig {
     }
 
     static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
-        DurationSettings.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
+        SettingChecks.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
         if (keepAlive == null) {
             return;
         }
-        DurationSettings.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
+        SettingChecks.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
         if (sessionIdleTimeout.compareTo(keepAlive) <= 0) {
             throw new IllegalArgumentException("mcp.server.streamable-http.session-idle-timeout (" + sessionIdleTimeout
                     + ") must be longer than spring.ai.mcp.server.streamable-http.keep-alive-interval (" + keepAlive + ")");

@@ -71,10 +71,8 @@ class ConfigurationChecksTest {
         // README, "Operations > Settings" lists these; tests override every rate limit, so only this test reads them
         RateLimitProperties limits = new RateLimitProperties();
         assertThat(limits.getIp().getCapacity()).isEqualTo(300);
-        assertThat(limits.getIp().getRefillTokens()).isEqualTo(300);
         assertThat(limits.getIp().getRefillDuration()).isEqualTo(Duration.ofHours(1));
         assertThat(limits.getGlobal().getCapacity()).isEqualTo(800);
-        assertThat(limits.getGlobal().getRefillTokens()).isEqualTo(800);
         assertThat(limits.getGlobal().getRefillDuration()).isEqualTo(Duration.ofMinutes(1));
         assertThat(limits.getTokens().getIp().getPerMinute()).isEqualTo(20_000);
         assertThat(limits.getTokens().getIp().getPerHour()).isEqualTo(100_000);

@@ -27,15 +27,15 @@ public class TokenBudgets {
     private static final int HOUR = 1;
     private static final int DAY = 2;
 
-    private final RateLimitProperties.TokenLimit.IpTokenLimit clientBudget;
+    private final RateLimitProperties.TokenWindows clientBudget;
     private final TwoLevelLimiter limiter;
 
     public TokenBudgets(RateLimitProperties properties) {
         this.clientBudget = properties.getTokens().getIp();
-        RateLimitProperties.TokenLimit.GlobalTokenLimit global = properties.getTokens().getGlobal();
+        RateLimitProperties.TokenWindows global = properties.getTokens().getGlobal();
         this.limiter = new TwoLevelLimiter(
-                () -> bucket(clientBudget.getPerMinute(), clientBudget.getPerHour(), clientBudget.getPerDay()),
-                bucket(global.getPerMinute(), global.getPerHour(), global.getPerDay()),
+                () -> bucket(clientBudget),
+                bucket(global),
                 properties.getCache().getMaxSize(), properties.getCache().getExpireDuration());
         logger.info("Token budgets: {}/min, {}/hour, {}/day per IP; {}/min, {}/hour, {}/day in all",
                 clientBudget.getPerMinute(), clientBudget.getPerHour(), clientBudget.getPerDay(),
@@ -63,11 +63,11 @@ public class TokenBudgets {
         return new TokenQuota(state.getCurrentSize(MINUTE), state.getCurrentSize(HOUR), state.getCurrentSize(DAY));
     }
 
-    private static Bucket bucket(int perMinute, int perHour, int perDay) {
+    private static Bucket bucket(RateLimitProperties.TokenWindows windows) {
         return Bucket.builder()
-                .addLimit(window(perMinute, Duration.ofMinutes(1)))
-                .addLimit(window(perHour, Duration.ofHours(1)))
-                .addLimit(window(perDay, Duration.ofDays(1)))
+                .addLimit(window(windows.getPerMinute(), Duration.ofMinutes(1)))
+                .addLimit(window(windows.getPerHour(), Duration.ofHours(1)))
+                .addLimit(window(windows.getPerDay(), Duration.ofDays(1)))
                 .build();
     }
 
