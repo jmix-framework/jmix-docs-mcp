@@ -63,6 +63,9 @@ public class SseCompatibilityConfig {
 
         var spec = McpServer.sync(sseTransport)
                 .serverInfo(serverProperties.getName(), serverProperties.getVersion())
+                // Same timeout as the Streamable HTTP server; it also bounds how long a keep-alive
+                // ping waits for the client's response (the SDK default would be 10s).
+                .requestTimeout(serverProperties.getRequestTimeout())
                 .capabilities(McpSchema.ServerCapabilities.builder()
                         .tools(true)
                         .build());

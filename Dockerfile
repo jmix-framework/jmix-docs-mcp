@@ -23,4 +23,6 @@ USER appuser
 
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# Shell form via sh -c so that JAVA_OPTS from the environment is actually applied
+# (an exec-form ENTRYPOINT does not expand variables); exec keeps java as PID 1.
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
