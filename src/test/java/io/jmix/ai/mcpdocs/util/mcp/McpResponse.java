@@ -92,6 +92,10 @@ public class McpResponse {
         public boolean hasDescription() {
             return node.has("description");
         }
+
+        public JsonNode getInputSchema() {
+            return node.get("inputSchema");
+        }
     }
 
     /**

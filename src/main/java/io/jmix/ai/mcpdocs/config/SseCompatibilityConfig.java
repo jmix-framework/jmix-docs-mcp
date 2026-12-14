@@ -70,6 +70,9 @@ public class SseCompatibilityConfig {
                 // Same timeout as the Streamable HTTP server; it also bounds how long a keep-alive
                 // ping waits for the client's response (the SDK default would be 10s).
                 .requestTimeout(serverProperties.getRequestTimeout())
+                // Same lenient tool argument handling as the Streamable HTTP server,
+                // see McpServerCompatibilityConfig#lenientToolInputsCustomizer
+                .validateToolInputs(false)
                 .capabilities(McpSchema.ServerCapabilities.builder()
                         .tools(true)
                         .build());
