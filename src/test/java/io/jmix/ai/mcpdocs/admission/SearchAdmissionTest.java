@@ -1,5 +1,6 @@
 package io.jmix.ai.mcpdocs.admission;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,12 +31,13 @@ class SearchAdmissionTest {
     @Mock
     private TokenBudgets tokenBudgets;
 
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
     private SearchAdmission admission;
 
     @BeforeEach
     void setUp() {
         // the defaults: 10 000 characters, 2 000 estimated tokens
-        admission = new SearchAdmission(requestLimits, tokenBudgets, new RateLimitProperties());
+        admission = new SearchAdmission(requestLimits, tokenBudgets, new RateLimitProperties(), meterRegistry);
         lenient().when(requestLimits.tryConsume(anyString())).thenReturn(Optional.empty());
         lenient().when(tokenBudgets.tryConsume(anyString(), anyInt())).thenReturn(Optional.empty());
     }
@@ -94,5 +96,25 @@ class SearchAdmissionTest {
         when(tokenBudgets.remainingShared()).thenReturn(new TokenQuota(0, 300, 4_000));
         assertThat(admission.admit(IP, "Jmix"))
                 .contains("Global token budget exceeded. Remaining: 0/min, 300/hour, 4000/day");
+    }
+
+    @Test
+    void eachRefusalIsCountedUnderItsReason() {
+        when(requestLimits.tryConsume("10.0.0.1")).thenReturn(Optional.of(new LimitRejection(true, Duration.ofSeconds(1))));
+        when(requestLimits.tryConsume("10.0.0.2")).thenReturn(Optional.of(new LimitRejection(false, Duration.ofSeconds(1))));
+        when(tokenBudgets.tryConsume("10.0.0.4", 1)).thenReturn(Optional.of(new LimitRejection(true, Duration.ofSeconds(1))));
+        when(tokenBudgets.tryConsume("10.0.0.5", 1)).thenReturn(Optional.of(new LimitRejection(false, Duration.ofSeconds(1))));
+
+        admission.admit("10.0.0.1", "Jmix");
+        admission.admit("10.0.0.2", "Jmix");
+        admission.admit("10.0.0.3", " ");
+        admission.admit("10.0.0.4", "Jmix");
+        admission.admit("10.0.0.5", "Jmix");
+        admission.admit("10.0.0.6", "Jmix");
+
+        for (String reason : new String[]{"client_request_limit", "global_request_limit", "invalid_query",
+                "client_token_budget", "global_token_budget"}) {
+            assertThat(meterRegistry.get("mcp.tool.refusals").tag("reason", reason).counter().count()).as(reason).isEqualTo(1);
+        }
     }
 }

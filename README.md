@@ -178,6 +178,7 @@ Key metrics, tagged `application="mcp-docs"`:
 |--------|---------|
 | `tomcat_connections_current_connections`, `tomcat_threads_busy_threads` | connections and request threads in use, against their configured maximums |
 | `mcp_tool_calls_seconds_count{outcome=...}` | tool calls by outcome: `success`; `backend_rejected` (400/422, the client's input); `backend_error` (other errors, redirects, or a body that is not a search result); `backend_unreachable` (refused, unknown host, timeout); `error` (a failure in this server) |
+| `mcp_tool_refusals_total{reason=...}` | tool calls refused before the search: `client_request_limit`, `global_request_limit`, `invalid_query`, `client_token_budget`, `global_token_budget`. A rise in the global reasons means the server as a whole is at its limits |
 | `http_client_requests_seconds_count{uri="/api/v2/search"}` | requests to the AI backend by HTTP status |
 | `mcp_tcp_close_wait_connections` | sockets of the main port in CLOSE-WAIT |
 | `mcp_watchdog_consecutive_failures` | failed self-probes in a row |
@@ -210,6 +211,6 @@ Exit code 2 means the watchdog restarted the server; the log before it has the r
 ## Notes
 
 * All retrieval, embedding and reranking logic lives in the AI backend.
-* `SearchCallRecorder` times each admitted search, logs it once (parameters, outcome, duration; not the query text) and records it in the `mcp.tool.calls` metric by outcome. Calls refused by the rate limits, input checks or token budgets are logged as warnings and not timed. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`: `DocsBackendClient` decides what the client may see, so backend rejections keep their reason, other failures get a generic text, and internal details such as the backend URL stay in the log.
+* `SearchCallRecorder` times each admitted search, logs it once (parameters, outcome, duration; not the query text) and records it in the `mcp.tool.calls` metric by outcome. Calls refused by the rate limits, input checks or token budgets are logged as warnings and counted in `mcp.tool.refusals` by reason, not timed. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`: `DocsBackendClient` decides what the client may see, so backend rejections keep their reason, other failures get a generic text, and internal details such as the backend URL stay in the log.
 
 
