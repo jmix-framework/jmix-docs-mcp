@@ -19,6 +19,8 @@ class TcpConnectionStatesTest {
                 "   2: 050012AC:1F90 020012AC:D4C4 08 00000000:00000000 00:00000000 00000000  1001        0 3 1",
                 // ESTABLISHED on 8080
                 "   3: 050012AC:1F90 020012AC:D4C6 01 00000000:00000000 00:00000000 00000000  1001        0 4 1",
+                // CLOSE-WAIT still in the accept queue (inode 0): not the application's, e.g. an abandoned probe
+                "   5: 0100007F:1F90 0100007F:E1C2 08 00000000:00000000 00:00000000 00000000     0        0 0 1",
                 // CLOSE-WAIT of an outgoing connection to the backend (local port 41000)
                 "   4: 050012AC:A028 030012AC:1F91 08 00000000:00000000 00:00000000 00000000  1001        0 5 1");
 

@@ -4,12 +4,12 @@
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
 
-    <!-- Console output never blocks the caller: when stdout stalls (for example Docker's blocking log driver on a
-         full disk), events beyond the queue are dropped instead of hanging request threads and the watchdog.
-         Pending events are written out when the application stops. -->
+    <!-- Console output never blocks the caller: if stdout stalls (a stuck Docker daemon or shim), request threads
+         and the watchdog keep running. When the queue is 80% full, INFO and below are dropped first, which keeps
+         room for warnings and errors such as the watchdog's thread dump; a full queue drops anything. Pending events
+         are written out when the application stops. -->
     <appender name="ASYNC_CONSOLE" class="ch.qos.logback.classic.AsyncAppender">
         <queueSize>8192</queueSize>
-        <discardingThreshold>0</discardingThreshold>
         <neverBlock>true</neverBlock>
         <maxFlushTime>5000</maxFlushTime>
         <appender-ref ref="CONSOLE"/>

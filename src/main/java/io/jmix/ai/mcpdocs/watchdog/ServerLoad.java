@@ -27,11 +27,13 @@ record ServerLoad(long connections, int maxConnections, int busyThreads, int max
     }
 
     /**
-     * Most connections belong to clients that are gone (leaked streams): a restart releases them. Unknown counts as
-     * leaked, so without the information the watchdog restarts as it would for any connection limit.
+     * A noticeable share of the connections belongs to clients that are gone (leaked streams): a restart releases
+     * them. With working keep-alive a gone client stays in CLOSE-WAIT for at most one ping interval, so more than
+     * 10% is not normal churn. Unknown counts as leaked, so without the information the watchdog restarts as it
+     * would for any connection limit.
      */
     boolean connectionsLeaked() {
-        return closeWait < 0 || closeWait * 2 > connections;
+        return closeWait < 0 || closeWait * 10 > connections;
     }
 
     /**

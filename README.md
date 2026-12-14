@@ -176,7 +176,7 @@ Example alerting rules are in [`monitoring/prometheus/mcp-docs-alerts.yml`](moni
 ### Self-healing
 Docker's health check only marks a container `unhealthy`. So the application probes its own main port with a new connection on a fixed interval (`mcp.watchdog.*`). When the server stops answering, it logs the reason and a thread dump, then exits with code 2, and the container restart policy starts it again.
 
-It does not restart an overloaded server unless that lasts a long time (`mcp.watchdog.overload-grace`): every request thread busy, which almost always means a slow AI backend, or the connection limit reached by clients that are still connected. A restart fixes neither; it would only drop every session. It does restart at once when most connections belong to clients that are gone (CLOSE-WAIT). A failing backend is reported by the tool-call metrics, not fixed by restarts.
+It does not restart an overloaded server unless that lasts a long time (`mcp.watchdog.overload-grace`): every request thread busy, which almost always means a slow AI backend, or the connection limit reached by clients that are still connected. A restart fixes neither; it would only drop every session. If the server looked overloaded on any failure of the streak, it waits; otherwise it restarts after the failure threshold, for example when more than 10% of the connections belong to clients that are gone (CLOSE-WAIT). `mcp.watchdog.overload-grace` replaces `mcp.watchdog.busy-threads-grace`, which is no longer read. A failing backend is reported by the tool-call metrics, not fixed by restarts.
 
 ### Reverse proxy
 The MCP endpoints use SSE. A proxy in front of the server must:

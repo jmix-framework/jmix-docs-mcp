@@ -11,9 +11,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -44,34 +43,32 @@ class SelfProbeWatchdogE2ETest extends BaseE2ETest {
         Thread.sleep(1_500);
         verify(terminator, never()).terminate(any());
 
-        // Fill Tomcat's connection limit with SSE streams whose clients then vanish. The server notices only on its
-        // next keep-alive write (30s), so until then the connections stay counted, in CLOSE-WAIT: the leak a restart
-        // fixes
+        // Fill Tomcat's connection limit with SSE streams whose clients then leave. Each stream holds its connection
+        // until the server's next keep-alive write (30s), in CLOSE-WAIT: the leak a restart fixes. On Linux the
+        // watchdog sees the CLOSE-WAIT sockets; elsewhere their number is unknown, which it treats the same way
         for (int i = 0; i < 3; i++) {
             Socket socket = new Socket("localhost", port);
             socket.getOutputStream().write("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"
                     .getBytes(StandardCharsets.US_ASCII));
-            readResponseStart(socket);
+            assertThat(readStatusLine(socket)).startsWith("HTTP/1.1 200");
+            socket.shutdownOutput(); // FIN: the server side goes to CLOSE-WAIT
             socket.close();
         }
 
         verify(terminator, timeout(10_000)).terminate(any());
     }
 
-    /** Waits until the stream has started, so that closing the socket leaves an open stream behind. */
-    private static void readResponseStart(Socket socket) throws java.io.IOException {
+    /** Reads the status line, so that the stream is open before the client leaves. */
+    private static String readStatusLine(Socket socket) throws java.io.IOException {
         socket.setSoTimeout(5_000);
         java.io.InputStream in = socket.getInputStream();
-        byte[] start = new byte[12];
-        int read = 0;
-        while (read < start.length) {
-            int n = in.read(start, read, start.length - read);
-            if (n < 0) {
-                break;
+        StringBuilder line = new StringBuilder();
+        int b;
+        while ((b = in.read()) >= 0 && b != '\n') {
+            if (b != '\r') {
+                line.append((char) b);
             }
-            read += n;
         }
-        // drain what is already there, so that close() sends FIN rather than RST
-        in.skip(in.available());
+        return line.toString();
     }
 }

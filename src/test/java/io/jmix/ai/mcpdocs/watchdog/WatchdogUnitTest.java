@@ -42,9 +42,10 @@ class WatchdogUnitTest {
     void tellsOverloadFromABrokenServer() {
         // every thread busy, connections left: a slow backend
         assertThat(load(10, 3000, 200, 200, 0).overloaded()).isTrue();
-        // connection limit reached by live clients
-        assertThat(load(3000, 3000, 5, 200, 100).overloaded()).isTrue();
-        // connection limit reached by leaked streams: restart
+        // connection limit reached by live clients, a few leaving (normal churn within one keep-alive interval)
+        assertThat(load(3000, 3000, 5, 200, 300).overloaded()).isTrue();
+        // connection limit reached, more than 10% leaked streams: restart
+        assertThat(load(3000, 3000, 5, 200, 301).overloaded()).isFalse();
         assertThat(load(3000, 3000, 5, 200, 2000).overloaded()).isFalse();
         // connection limit reached, CLOSE-WAIT unknown (not Linux): restart, as before
         assertThat(load(3000, 3000, 5, 200, -1).overloaded()).isFalse();

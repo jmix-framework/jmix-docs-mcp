@@ -35,9 +35,9 @@ import java.util.function.Supplier;
  * <p>
  * After {@code failure-threshold} consecutive failures it logs the reason and a thread dump, as evidence for the
  * incident, and exits with {@link #EXIT_CODE}; the container restart policy then starts it again. An overloaded
- * server waits longer (see {@link ServerLoad#overloaded()}): every request thread busy, or the connection limit
- * reached by clients that are still connected. A restart would not fix that, only drop every session, and clients
- * would bring the same load back. So it exits only if that lasts {@code overload-grace}.
+ * server waits longer (see {@link RestartPolicy} and {@link ServerLoad#overloaded()}): every request thread busy, or
+ * the connection limit reached by clients that are still connected. A restart would not fix that, only drop every
+ * session, and clients would bring the same load back. So it exits only if that lasts {@code overload-grace}.
  */
 public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializedEvent>, DisposableBean {
 
@@ -51,6 +51,9 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
 
     private final WatchdogProperties properties;
     private final ProcessTerminator terminator;
+    /** Used only from the scheduler thread. */
+    private final RestartPolicy policy;
+    /** The policy's failure count, for the gauge. */
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "mcp-watchdog");
@@ -58,11 +61,11 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
         return thread;
     });
     private volatile boolean terminating;
-    private long failuresSinceNanos;
 
     public SelfProbeWatchdog(WatchdogProperties properties, ProcessTerminator terminator, MeterRegistry meterRegistry) {
         this.properties = properties;
         this.terminator = terminator;
+        this.policy = new RestartPolicy(properties.getFailureThreshold(), properties.getOverloadGrace());
         Gauge.builder("mcp.watchdog.consecutive.failures", consecutiveFailures, AtomicInteger::get)
                 .description("Consecutive failed self-probes of the main port")
                 .register(meterRegistry);
@@ -91,29 +94,29 @@ public class SelfProbeWatchdog implements ApplicationListener<WebServerInitializ
             }
             String failure = probe(port);
             if (failure == null) {
-                int previous = consecutiveFailures.getAndSet(0);
+                int previous = policy.onSuccess();
+                consecutiveFailures.set(0);
                 if (previous > 0) {
                     logger.warn("Watchdog: probe succeeded again after {} failure(s)", previous);
                 }
                 return;
             }
             long now = System.nanoTime();
-            int failures = consecutiveFailures.incrementAndGet();
-            if (failures == 1) {
-                failuresSinceNanos = now;
-            }
-            Duration failingFor = Duration.ofNanos(now - failuresSinceNanos);
             ServerLoad load = loadReader.get();
+            RestartPolicy.Decision decision = policy.onFailure(load, now);
+            int failures = policy.failures();
+            consecutiveFailures.set(failures);
+            Duration failingFor = policy.failingFor(now);
             logger.warn("Watchdog: probe {} of {} failed: {} ({})", failures, properties.getFailureThreshold(),
                     failure, load);
-            if (failures < properties.getFailureThreshold()) {
+            if (decision == RestartPolicy.Decision.WAIT) {
                 return;
             }
-            if (load != null && load.overloaded() && failingFor.compareTo(properties.getOverloadGrace()) < 0) {
-                logger.warn("Watchdog: the server is overloaded ({}), not broken: {}. A restart would not help; "
-                                + "restarting only if this lasts {} (failing for {})", load,
-                        load.threadsFull() ? "every request thread is busy, most likely waiting for a slow backend"
-                                : "the connection limit is reached by clients that are still connected",
+            if (decision == RestartPolicy.Decision.WAIT_OVERLOAD) {
+                logger.warn("Watchdog: the server has been overloaded during these failures, not broken: every "
+                                + "request thread busy (most likely waiting for a slow backend) or the connection "
+                                + "limit reached by clients that are still connected. A restart would not help; "
+                                + "restarting only if this lasts {} (failing for {})",
                         properties.getOverloadGrace(), failingFor.withNanos(0));
                 return;
             }

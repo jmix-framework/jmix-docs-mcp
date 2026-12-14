@@ -1,5 +1,8 @@
 package io.jmix.ai.mcpdocs.watchdog;
 
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.core.AsyncAppenderBase;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -15,6 +18,10 @@ import java.util.concurrent.CountDownLatch;
  * threads still has it.
  */
 class ExitingProcessTerminator implements ProcessTerminator {
+
+    /** The asynchronous console appender of logback-spring.xml. */
+    static final String ASYNC_CONSOLE_APPENDER = "ASYNC_CONSOLE";
+    private static final Duration LOG_DRAIN_TIMEOUT = Duration.ofSeconds(5);
 
     private final ConfigurableApplicationContext context;
     private final CountDownLatch armed = new CountDownLatch(1);
@@ -43,6 +50,9 @@ class ExitingProcessTerminator implements ProcessTerminator {
         } catch (Throwable ignored) {
             // the exit matters more than the evidence
         }
+        // The console log is asynchronous: give the diagnostics time to reach stdout here, because the halt and
+        // out-of-memory paths skip the shutdown hook that would flush the queue
+        awaitLogQueueDrained(LOG_DRAIN_TIMEOUT);
         try {
             // A separate thread, because closing the context shuts down the watchdog's own executor. It must not
             // be a daemon (it would inherit that from the watchdog thread): once the context is closed no other
@@ -53,6 +63,24 @@ class ExitingProcessTerminator implements ProcessTerminator {
             exit.start();
         } catch (Throwable e) {
             Runtime.getRuntime().halt(exitCode);
+        }
+    }
+
+    /** Waits, at most {@code timeout}, until the asynchronous console appender has written out its queue. */
+    static void awaitLogQueueDrained(Duration timeout) {
+        try {
+            if (LoggerFactory.getILoggerFactory() instanceof LoggerContext loggerContext
+                    && loggerContext.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
+                            .getAppender(ASYNC_CONSOLE_APPENDER) instanceof AsyncAppenderBase<?> async) {
+                long deadline = System.nanoTime() + timeout.toNanos();
+                while (async.getNumberOfElementsInQueue() > 0 && System.nanoTime() < deadline) {
+                    Thread.sleep(50);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable ignored) {
+            // logging is best effort here
         }
     }
 }
