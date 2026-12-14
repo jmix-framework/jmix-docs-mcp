@@ -297,6 +297,6 @@ The nginx error log helps too, but only together with the files above:
 ## Notes
 
 * All retrieval, embedding and reranking logic lives in the AI backend.
-* `McpToolTelemetry` + `TimedExecutor` add timing, structured logging and MCP logging notifications around tool calls.
+* `McpToolTelemetry` + `TimedExecutor` time each tool call and log its start, its parameters, and its result or error with the duration. These logs are server-side only and go to Loki via OTLP (see "Monitoring"); no MCP logging notifications are sent to the client (#2). A failed call returns a tool result with `isError: true`.
 
 
