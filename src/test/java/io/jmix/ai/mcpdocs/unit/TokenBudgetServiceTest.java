@@ -1,7 +1,7 @@
 package io.jmix.ai.mcpdocs.unit;
 
-import io.jmix.ai.mcpdocs.api.JmixDocsTool;
-import io.jmix.ai.mcpdocs.service.JmixContentSearchService;
+import io.jmix.ai.mcpdocs.search.JmixDocsTool;
+import io.jmix.ai.mcpdocs.search.DocsBackendClient;
 import io.jmix.ai.mcpdocs.service.RateLimitService;
 import io.jmix.ai.mcpdocs.service.TokenBudgetService;
 import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
@@ -39,7 +39,7 @@ class TokenBudgetServiceTest {
     private JmixDocsTool jmixDocsTool;
 
     @MockitoBean
-    private JmixContentSearchService searchService;
+    private DocsBackendClient searchService;
 
     @BeforeEach
     void setUp() {

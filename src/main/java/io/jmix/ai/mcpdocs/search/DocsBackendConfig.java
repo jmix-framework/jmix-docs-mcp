@@ -1,4 +1,4 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.search;
 
 import io.micrometer.observation.ObservationRegistry;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,7 +11,8 @@ import org.springframework.web.client.RestClient;
 import java.time.Duration;
 
 @Configuration
-public class RestClientConfig {
+/** The HTTP client for the docs backend. */
+public class DocsBackendConfig {
 
     @Value("${jmix.ai.backend.url}")
     private String backendUrl;

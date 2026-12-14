@@ -48,7 +48,7 @@ groups:
           severity: warning
         annotations:
           summary: "jmix-mcp-docs tool calls fail inside this server"
-          description: "A bug, not the backend: the log has \"[ERROR] Tool\" lines with a stack trace."
+          description: "A bug, not the backend: the log has \"Search failed\" lines with a stack trace."
 
       - alert: McpDocsWatchdogProbeFailing
         expr: mcp_watchdog_consecutive_failures{application="mcp-docs"} > 0
