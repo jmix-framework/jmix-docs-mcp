@@ -72,7 +72,7 @@ class RateLimitE2ETest extends BaseE2ETest {
         assertThat(result.allSucceeded()).isTrue();
 
         // After first request, should have 2 remaining (3 total, 1 consumed)
-        long remaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        long remaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         assertThat(remaining).isEqualTo(2);
     }
 
@@ -85,7 +85,7 @@ class RateLimitE2ETest extends BaseE2ETest {
                 .call();
 
         // Verify limit is hit
-        long remaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        long remaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         assertThat(remaining).isZero();
 
         // Wait for refill (5 seconds from test profile)

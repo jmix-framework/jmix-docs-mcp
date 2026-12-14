@@ -173,7 +173,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         tokenBudgetService.tryConsumeForIp("127.0.0.1", 500);
 
         // Verify both are exhausted
-        long rateRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        long rateRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         TokenBudgetService.TokenQuota tokenRemaining = tokenBudgetService.getRemainingTokensForIp("127.0.0.1");
 
         assertThat(rateRemaining).isZero();
@@ -183,7 +183,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         Thread.sleep(6000);
 
         // Verify limits have been refilled
-        long rateAfterRefill = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        long rateAfterRefill = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         TokenBudgetService.TokenQuota tokenAfterRefill = tokenBudgetService.getRemainingTokensForIp("127.0.0.1");
 
         assertThat(rateAfterRefill).isGreaterThan(0);
@@ -199,7 +199,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
                 .call();
 
         // Global still has capacity (100 - 3 = 97)
-        long globalRemaining = rateLimitService.getGlobalRemainingTokens();
+        long globalRemaining = rateLimitService.getGlobalRemainingRequests();
         assertThat(globalRemaining).isGreaterThan(90);
 
         // But this IP is blocked
@@ -220,7 +220,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         }
 
         // Per-IP still has capacity
-        long ipRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        long ipRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         assertThat(ipRemaining).isEqualTo(3);
 
         // Request passes the per-IP check, fails on the global one, and gets its per-IP token back
@@ -232,13 +232,13 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         assertThat(result.hitRateLimit()).isTrue();
 
         // Per-IP limit should still be at 3 (not consumed)
-        ipRemaining = rateLimitService.getRemainingTokensForIp("127.0.0.1");
+        ipRemaining = rateLimitService.getRemainingRequestsForIp("127.0.0.1");
         assertThat(ipRemaining).isEqualTo(3);
     }
 
     @Test
     void testClientOverItsLimitDoesNotUseUpTheGlobalLimit() throws Exception {
-        long globalBefore = rateLimitService.getGlobalRemainingTokens();
+        long globalBefore = rateLimitService.getGlobalRemainingRequests();
 
         // 3 calls pass (the per-IP capacity), the next 5 are blocked by the per-IP limit
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
@@ -249,7 +249,7 @@ class CrossValidatedE2ETest extends BaseE2ETest {
         assertThat(result.successfulCalls()).isEqualTo(3);
         assertThat(result.hitRateLimit()).isTrue();
         // Only the accepted calls count against the limit shared by every client
-        assertThat(rateLimitService.getGlobalRemainingTokens()).isEqualTo(globalBefore - 3);
+        assertThat(rateLimitService.getGlobalRemainingRequests()).isEqualTo(globalBefore - 3);
     }
 
     @Test
