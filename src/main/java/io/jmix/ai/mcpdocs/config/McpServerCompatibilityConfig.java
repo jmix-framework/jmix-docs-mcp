@@ -7,6 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.mcp.customizer.McpServerCustomizer;
 import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
+import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
@@ -30,11 +32,16 @@ public class McpServerCompatibilityConfig {
      * MCP SDK 2.x validates tool arguments against the input JSON schema before the tool runs.
      * SDK 0.12.1 did not, and argument binding coerced compatible values, e.g. {@code "maxResults": "5"}.
      * LLM clients send such values regularly, so validation stays off; the tool validates its own input.
-     * Applied to the auto-configured Streamable HTTP server; the legacy SSE server sets the same flag.
+     * Applied to the auto-configured Streamable HTTP server here, and to the legacy SSE server by
+     * {@link SseCompatibilityConfig}.
      */
     @Bean
     McpServerCustomizer<McpServer.SyncSpecification<?>> lenientToolInputsCustomizer() {
-        return spec -> spec.validateToolInputs(false);
+        return McpServerCompatibilityConfig::lenientToolInputs;
+    }
+
+    static void lenientToolInputs(McpServer.SyncSpecification<?> spec) {
+        spec.validateToolInputs(false);
     }
 
     /**
@@ -42,13 +49,34 @@ public class McpServerCompatibilityConfig {
      * Without eviction they pile up until the transport's session cap (100 000 by default) is reached,
      * after which every new client gets 503. Sessions with no client request (keep-alive ping replies
      * included) for this long are closed; clients then get 404 and re-initialize.
+     * <p>
+     * When the Streamable HTTP transport is built, so only with that protocol, startup also fails on a keep-alive
+     * interval under a millisecond, which the SDK passes to {@code Flux.interval} unchecked (a zero period would make
+     * the keep-alive scheduler spin), and on an idle timeout not longer than the keep-alive interval: sessions of
+     * clients that are idle but still connected would be closed between two pings.
      */
     @Bean
     McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> sessionIdleTimeoutCustomizer(
-            @Value("${mcp.server.streamable-http.session-idle-timeout:30m}") Duration sessionIdleTimeout) {
-        McpKeepAliveValidator.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
-        logger.info("Streamable HTTP session idle timeout: {}", sessionIdleTimeout);
-        return builder -> builder.sessionIdleTimeout(sessionIdleTimeout);
+            @Value("${mcp.server.streamable-http.session-idle-timeout:30m}") Duration sessionIdleTimeout,
+            ObjectProvider<McpServerStreamableHttpProperties> streamableProperties) {
+        return builder -> {
+            McpServerStreamableHttpProperties streamable = streamableProperties.getIfAvailable();
+            checkSessionIdleTimeout(sessionIdleTimeout, streamable != null ? streamable.getKeepAliveInterval() : null);
+            logger.info("Streamable HTTP session idle timeout: {}", sessionIdleTimeout);
+            builder.sessionIdleTimeout(sessionIdleTimeout);
+        };
+    }
+
+    static void checkSessionIdleTimeout(Duration sessionIdleTimeout, Duration keepAlive) {
+        DurationSettings.requirePositive(sessionIdleTimeout, "mcp.server.streamable-http.session-idle-timeout");
+        if (keepAlive == null) {
+            return;
+        }
+        DurationSettings.requirePositive(keepAlive, "spring.ai.mcp.server.streamable-http.keep-alive-interval");
+        if (sessionIdleTimeout.compareTo(keepAlive) <= 0) {
+            throw new IllegalArgumentException("mcp.server.streamable-http.session-idle-timeout (" + sessionIdleTimeout
+                    + ") must be longer than spring.ai.mcp.server.streamable-http.keep-alive-interval (" + keepAlive + ")");
+        }
     }
 
     /**

@@ -4,17 +4,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
 
+/** The legacy SSE transport, kept for clients that do not support Streamable HTTP. */
 @ConfigurationProperties(prefix = "mcp.server.sse-compat")
 public class SseCompatProperties {
 
-    private boolean enabled = false;
+    private boolean enabled = true;
     private String sseEndpoint = "/sse";
     private String messageEndpoint = "/message";
     /**
      * Interval of MCP ping messages sent over open SSE streams. The SDK opens SSE streams
      * without an async timeout, so without periodic writes a stream whose client has gone
      * away is never detected and its socket stays in CLOSE_WAIT forever.
-     * {@code null} disables keep-alive; zero or negative values are rejected.
+     * Must be at least 1ms. {@code null} disables keep-alive, which only code can set: an empty property value
+     * keeps the default.
      */
     private Duration keepAliveInterval = Duration.ofSeconds(30);
 
@@ -47,7 +49,7 @@ public class SseCompatProperties {
     }
 
     public void setKeepAliveInterval(Duration keepAliveInterval) {
-        McpKeepAliveValidator.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
-        this.keepAliveInterval = keepAliveInterval;
+        this.keepAliveInterval = keepAliveInterval == null ? null
+                : DurationSettings.requirePositive(keepAliveInterval, "mcp.server.sse-compat.keep-alive-interval");
     }
 }

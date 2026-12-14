@@ -23,19 +23,7 @@ import java.time.Duration;
  * <p>Uses Bucket4j for token bucket implementation and Caffeine for
  * caching per-IP buckets with automatic eviction.
  *
- * <p>Configuration via {@link RateLimitProperties}:
- * <pre>
- * rate-limit.global.capacity=100          # Max requests
- * rate-limit.global.refill-tokens=100     # Tokens to add
- * rate-limit.global.refill-duration=1m    # Refill period
- *
- * rate-limit.ip.capacity=3
- * rate-limit.ip.refill-tokens=3
- * rate-limit.ip.refill-duration=5s
- *
- * rate-limit.cache.max-size=1000
- * rate-limit.cache.expire-duration=5m
- * </pre>
+ * <p>Limits and their defaults: {@link RateLimitProperties}.
  */
 @Service
 public class RateLimitService {

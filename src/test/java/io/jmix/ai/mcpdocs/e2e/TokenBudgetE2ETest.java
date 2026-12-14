@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * E2E tests for token-based budget limiting.
- * Tests complete flow: HTTP → RateLimitFilter → JmixDocsTool → TokenBudgetService
+ * Tests complete flow: HTTP → JmixDocsTool → McpRequestValidator → TokenBudgetService
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)

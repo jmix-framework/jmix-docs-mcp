@@ -2,6 +2,8 @@ package io.jmix.ai.mcpdocs.watchdog;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import static io.jmix.ai.mcpdocs.config.DurationSettings.requirePositive;
+
 import java.time.Duration;
 
 /**
@@ -79,13 +81,5 @@ public class WatchdogProperties {
 
     public void setOverloadGrace(Duration overloadGrace) {
         this.overloadGrace = requirePositive(overloadGrace, "mcp.watchdog.overload-grace");
-    }
-
-    /** At least a millisecond: the values are used as millisecond timeouts, where 0 would mean no timeout. */
-    private static Duration requirePositive(Duration value, String propertyName) {
-        if (value.toMillis() < 1) {
-            throw new IllegalArgumentException(propertyName + " must be at least 1ms, but was " + value);
-        }
-        return value;
     }
 }

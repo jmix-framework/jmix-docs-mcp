@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * E2E tests for request-based rate limiting.
- * Tests RateLimitFilter behavior with real HTTP requests.
+ * Tests request rate limiting (McpRequestValidator, RateLimitService) with real HTTP requests.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -147,7 +147,7 @@ class RateLimitE2ETest extends BaseE2ETest {
 
     @Test
     void testFilterProcessingOrderWithMultipleLimits() throws Exception {
-        // Global limit is checked before per-IP limit in RateLimitFilter
+        // McpRequestValidator checks the per-IP limit first, then the global one
         for (int i = 0; i < 100; i++) {
             rateLimitService.tryConsumeGlobal();
         }

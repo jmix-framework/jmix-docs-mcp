@@ -25,7 +25,7 @@ import java.util.List;
  * Registers an additional SSE transport alongside the primary Streamable HTTP transport.
  * This provides backward compatibility for clients that only support the deprecated SSE protocol.
  * <p>
- * Enabled via {@code mcp.server.sse-compat.enabled=true}.
+ * On by default; {@code mcp.server.sse-compat.enabled=false} turns it off.
  * <p>
  * Creates a separate MCP server instance for SSE transport with the same tool registrations
  * as the primary Streamable HTTP server.
@@ -33,7 +33,7 @@ import java.util.List;
 // The legacy SSE transport is deprecated for removal in Spring AI 2.x; it stays here for old clients.
 @SuppressWarnings("removal")
 @Configuration
-@ConditionalOnProperty(name = "mcp.server.sse-compat.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "mcp.server.sse-compat.enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(SseCompatProperties.class)
 public class SseCompatibilityConfig {
 
@@ -78,12 +78,10 @@ public class SseCompatibilityConfig {
                 // Same timeout as the Streamable HTTP server; it also bounds how long a keep-alive
                 // ping waits for the client's response (the SDK default would be 10s).
                 .requestTimeout(serverProperties.getRequestTimeout())
-                // Same lenient tool argument handling as the Streamable HTTP server,
-                // see McpServerCompatibilityConfig#lenientToolInputsCustomizer
-                .validateToolInputs(false)
                 .capabilities(McpSchema.ServerCapabilities.builder()
                         .tools(true)
                         .build());
+        McpServerCompatibilityConfig.lenientToolInputs(spec);
 
         // Several beans may contribute tool lists (annotated @McpTool methods, ToolCallback beans):
         // merge them the same way the auto-configured Streamable HTTP server does.
