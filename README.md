@@ -141,6 +141,52 @@ Multi-layer protection via `McpRequestValidator`:
 - **Token budgets** — per-IP and global limits across minute/hour/day windows
 - **Input validation** — max query length 10k chars, max estimated tokens 2k
 
+## Limits
+
+| Limit | Value | Where | What uses it |
+|-------|-------|-------|--------------|
+| Connections | 8192 | `server.tomcat.max-connections` | every open connection, including each open SSE stream |
+| Accept queue | 100 | `server.tomcat.accept-count` | connections waiting while Tomcat is at its connection limit |
+| Request threads | 200 | `server.tomcat.threads.max` | each running request; a tool call holds one until the backend answers |
+| File descriptors | 65536 | `ulimits.nofile` in `docker-compose.yml` | one per connection, plus jars and backend sockets |
+| Heap / container memory | 512m / 1g | `JAVA_OPTS` / `mem_limit` | measured peak RSS 653 MB with 2000 SSE streams, 11000 sessions and 250 concurrent tool calls |
+| MCP sessions | 100 000 | MCP SDK default | Streamable HTTP sessions; idle ones are closed after `mcp.server.streamable-http.session-idle-timeout` (30m) |
+
+Open SSE streams hold no thread, and keep-alive pings (30s) release the connections of clients that are gone.
+
+The thread budget is the weak spot. A tool call holds a thread for up to 70s if the backend does not answer (`jmix.ai.backend.connect-timeout` 10s + `read-timeout` 60s). So a hung backend uses up all 200 threads at about 3 calls/s, below the global rate limit of about 13 calls/s. Every other request then waits, including health checks.
+
+## Incident runbook
+
+When the server stops answering (504 from nginx, failing health checks), collect this **before restarting**. Run it on the Docker host. The image has a JRE only, so there is no `jstack` or `jcmd`; the thread dump goes to the container log.
+
+```bash
+C=jmix-mcp-docs
+PID=$(docker inspect -f '{{.State.Pid}}' $C)
+OUT=/tmp/mcp-docs-incident-$(date +%Y%m%d-%H%M%S); mkdir -p $OUT
+
+sudo cat /proc/$PID/limits > $OUT/limits.txt                       # Max open files
+sudo ls /proc/$PID/fd | wc -l > $OUT/open-fds.txt
+sudo nsenter -t $PID -n ss -s > $OUT/ss-summary.txt
+sudo nsenter -t $PID -n ss -ltn '( sport = :8080 )' > $OUT/listen.txt  # Recv-Q = accept queue now, Send-Q = its size
+sudo nsenter -t $PID -n ss -tn state close-wait '( sport = :8080 )' > $OUT/close-wait.txt
+sudo nsenter -t $PID -n ss -tn state established '( sport = :8080 )' > $OUT/established.txt
+docker stats --no-stream $C > $OUT/stats.txt
+docker inspect -f 'OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' $C > $OUT/state.txt
+docker kill --signal=QUIT $C && sleep 2 && docker logs --since 2m $C > $OUT/thread-dump.log 2>&1
+```
+
+Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
+
+| Symptom | Limit hit |
+|---------|-----------|
+| `close-wait.txt` has thousands of lines; `listen.txt` shows Recv-Q at its Send-Q (100) | connections: streams of clients that are gone were not released |
+| `open-fds.txt` is close to "Max open files" in `limits.txt` | file descriptors |
+| `thread-dump.log` has about 200 `http-nio-8080-exec` threads waiting for the backend (`NioSocketImpl.timedRead` under `RestClient`) | request threads: the backend is slow or hung |
+| `state.txt` shows `OOMKilled=true`, or `stats.txt` shows memory at the limit | memory |
+
+The nginx error log helps too: `upstream timed out ... while connecting` means the server is not accepting connections (connection limit or file descriptors). `... while reading response header` means it accepted the connection but did not answer (request threads).
+
 ## Notes
 
 * All retrieval, embedding and reranking logic lives in the AI backend.

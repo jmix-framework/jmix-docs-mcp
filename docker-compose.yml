@@ -21,6 +21,16 @@ services:
       # SPRING_AI_MCP_SERVER_STREAMABLEHTTP_KEEPALIVEINTERVAL: 30s
       # MCP_SERVER_SSECOMPAT_KEEPALIVEINTERVAL: 30s
 
+    # Every connection uses a file descriptor: keep the limit well above server.tomcat.max-connections (8192).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+    # Heap 512m (JAVA_OPTS) plus non-heap. Measured peak RSS: 653 MB with 2000 open SSE streams,
+    # 11000 sessions and 250 concurrent tool calls. Raise together with -Xmx.
+    mem_limit: 1g
+
     logging:
       driver: json-file
       options:
