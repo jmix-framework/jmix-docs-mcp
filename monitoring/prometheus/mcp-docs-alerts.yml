@@ -1,5 +1,5 @@
 # Prometheus alerting rules for jmix-mcp-docs (#18). Load them with `rule_files` in prometheus.yml.
-# Metrics come from http://jmix-mcp-docs:8090/actuator/prometheus, scraped as job "mcp-docs" (see README, "Monitoring").
+# Metrics come from /actuator/prometheus on the management port, scraped as job "mcp-docs" (see README, "Operations").
 groups:
   - name: mcp-docs
     rules:
@@ -10,7 +10,7 @@ groups:
           severity: critical
         annotations:
           summary: "jmix-mcp-docs metrics endpoint is unreachable"
-          description: "The container is down or restarting in a loop. Check `docker ps -a` and the incident runbook in the README."
+          description: "The container is down or restarting in a loop. Check `docker ps -a` and the troubleshooting notes in the README."
 
       - alert: McpDocsRestarted
         expr: changes(process_start_time_seconds{application="mcp-docs"}[15m]) > 0
@@ -34,7 +34,7 @@ groups:
           description: >-
             The server is up, but more than half of the searches fail because of the AI backend: it is down,
             unreachable (check JMIX_AI_BACKEND_URL), or answering with errors. Health checks and the watchdog
-            stay green in this case. See README, "Incident runbook".
+            stay green in this case.
 
       - alert: McpDocsWatchdogProbeFailing
         expr: mcp_watchdog_consecutive_failures{application="mcp-docs"} > 0
