@@ -15,21 +15,24 @@ services:
       JMIX_AI_BACKEND_URL: ${JMIX_AI_BACKEND_URL:-http://localhost:8081}
  
       # Java options (optional). ExitOnOutOfMemoryError lets the restart policy recover the container.
-      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -XX:+ExitOnOutOfMemoryError}
+      # G1 is set explicitly: below 1792 MB of container memory the JVM would otherwise pick SerialGC.
+      JAVA_OPTS: ${JAVA_OPTS:--Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError}
 
       # MCP keep-alive ping interval for SSE streams (must stay below the proxy read timeout)
       # SPRING_AI_MCP_SERVER_STREAMABLEHTTP_KEEPALIVEINTERVAL: 30s
       # MCP_SERVER_SSECOMPAT_KEEPALIVEINTERVAL: 30s
 
-    # Every connection uses a file descriptor: keep the limit well above server.tomcat.max-connections (8192).
+    # Every connection uses a file descriptor: keep the limit well above server.tomcat.max-connections (3000).
     ulimits:
       nofile:
         soft: 65536
         hard: 65536
 
     # Heap 512m (JAVA_OPTS) plus non-heap. Measured peak RSS: 653 MB with 2000 open SSE streams,
-    # 11000 sessions and 250 concurrent tool calls. Raise together with -Xmx.
+    # 11000 sessions and 250 concurrent tool calls. Raise together with -Xmx. No swap on top of it:
+    # a swapping JVM looks like a hung one. (Docker Swarm ignores these; it needs deploy.resources.)
     mem_limit: 1g
+    memswap_limit: 1g
 
     logging:
       driver: json-file

@@ -145,47 +145,62 @@ Multi-layer protection via `McpRequestValidator`:
 
 | Limit | Value | Where | What uses it |
 |-------|-------|-------|--------------|
-| Connections | 8192 | `server.tomcat.max-connections` | every open connection, including each open SSE stream |
+| Connections | 3000 | `server.tomcat.max-connections` | every open connection, including each open SSE stream |
 | Accept queue | 100 | `server.tomcat.accept-count` | connections waiting while Tomcat is at its connection limit |
 | Request threads | 200 | `server.tomcat.threads.max` | each running request; a tool call holds one until the backend answers |
+| Request queue | unbounded | `server.tomcat.threads.max-queue-capacity` (default) | requests waiting for a free thread |
 | File descriptors | 65536 | `ulimits.nofile` in `docker-compose.yml` | one per connection, plus jars and backend sockets |
-| Heap / container memory | 512m / 1g | `JAVA_OPTS` / `mem_limit` | measured peak RSS 653 MB with 2000 SSE streams, 11000 sessions and 250 concurrent tool calls |
+| Heap / container memory | 512m / 1g, no swap | `JAVA_OPTS` / `mem_limit`, `memswap_limit` | see below |
 | MCP sessions | 100 000 | MCP SDK default | Streamable HTTP sessions; idle ones are closed after `mcp.server.streamable-http.session-idle-timeout` (30m) |
 
-Open SSE streams hold no thread, and keep-alive pings (30s) release the connections of clients that are gone.
+**Connections and heap.** An open SSE stream holds no thread, but it holds about 110 KB of heap: Tomcat's buffers plus the transport's objects, measured after a full GC with 3000 open streams. The 512m heap therefore holds about 3000 streams with room for sessions. With Spring Boot's default of 8192 connections, the heap would run out first. Keep-alive pings (30s) release the connections of clients that are gone. To allow more connections, raise `max-connections`, `-Xmx` and `mem_limit` together.
 
-The thread budget is the weak spot. A tool call holds a thread for up to 70s if the backend does not answer (`jmix.ai.backend.connect-timeout` 10s + `read-timeout` 60s). So a hung backend uses up all 200 threads at about 3 calls/s, below the global rate limit of about 13 calls/s. Every other request then waits, including health checks.
+**Memory.** Peak RSS was 653 MB with 2000 open SSE streams, 11 000 sessions and 250 concurrent tool calls. This was measured locally, not in the container. `JAVA_OPTS` sets G1 explicitly, because in a 1 GB container the JVM would otherwise pick SerialGC.
+
+**Threads.** This is the weak spot. A tool call holds a thread for as long as the backend takes: up to 10s to connect plus 60s for each read (`jmix.ai.backend.connect-timeout`, `read-timeout`), and longer if the backend trickles data. The rate limits admit bursts: 800 calls at once globally, 300 per IP. So a single burst of 200 calls against a hung backend takes every thread. Further requests, health checks included, then wait in the unbounded queue instead of being rejected.
 
 ## Incident runbook
 
-When the server stops answering (504 from nginx, failing health checks), collect this **before restarting**. Run it on the Docker host. The image has a JRE only, so there is no `jstack` or `jcmd`; the thread dump goes to the container log.
+When the server stops answering (504 from nginx, failing health checks), collect this **before restarting**.
+- Run it on the Docker host as a user who can run `docker` and `sudo`.
+- The image has a JRE only, so there is no `jstack` or `jcmd`. The thread dump goes to the container log.
+- A restart clears the container's OOM flag, so the OOM evidence must be collected first as well.
 
 ```bash
 C=jmix-mcp-docs
+OUT=/var/tmp/mcp-docs-incident-$(date +%Y%m%d-%H%M%S); mkdir -p $OUT
+docker inspect -f 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}} Restarts={{.RestartCount}}' $C > $OUT/state.txt
+docker events --since 2h --until "$(date +%s)" --filter container=$C > $OUT/events.txt  # oom / die / restart events
+sudo dmesg -T | grep -iE 'oom|killed process' > $OUT/kernel-oom.txt
 PID=$(docker inspect -f '{{.State.Pid}}' $C)
-OUT=/tmp/mcp-docs-incident-$(date +%Y%m%d-%H%M%S); mkdir -p $OUT
-
-sudo cat /proc/$PID/limits > $OUT/limits.txt                       # Max open files
-sudo ls /proc/$PID/fd | wc -l > $OUT/open-fds.txt
-sudo nsenter -t $PID -n ss -s > $OUT/ss-summary.txt
-sudo nsenter -t $PID -n ss -ltn '( sport = :8080 )' > $OUT/listen.txt  # Recv-Q = accept queue now, Send-Q = its size
-sudo nsenter -t $PID -n ss -tn state close-wait '( sport = :8080 )' > $OUT/close-wait.txt
-sudo nsenter -t $PID -n ss -tn state established '( sport = :8080 )' > $OUT/established.txt
-docker stats --no-stream $C > $OUT/stats.txt
-docker inspect -f 'OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' $C > $OUT/state.txt
-docker kill --signal=QUIT $C && sleep 2 && docker logs --since 2m $C > $OUT/thread-dump.log 2>&1
+if [ "$PID" -gt 0 ]; then
+  sudo cat /proc/$PID/limits > $OUT/limits.txt                                  # Max open files
+  sudo ls /proc/$PID/fd | wc -l > $OUT/open-fds.txt
+  sudo nsenter -t $PID -n ss -s > $OUT/ss-summary.txt
+  sudo nsenter -t $PID -n ss -ltn '( sport = :8080 )' > $OUT/listen.txt         # Recv-Q = accept queue now, Send-Q = its size
+  sudo nsenter -t $PID -n ss -Htn state established '( sport = :8080 )' | wc -l > $OUT/established.txt
+  sudo nsenter -t $PID -n ss -Htn state close-wait '( sport = :8080 )' | wc -l > $OUT/close-wait.txt
+  docker stats --no-stream $C > $OUT/stats.txt
+  sudo kill -QUIT $PID; sleep 5                                                 # thread dump into the container log
+fi
+docker logs --since 2h $C > $OUT/app.log 2>&1
 ```
 
-Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
+Check that `app.log` contains `Full thread dump`. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
 
-| Symptom | Limit hit |
-|---------|-----------|
-| `close-wait.txt` has thousands of lines; `listen.txt` shows Recv-Q at its Send-Q (100) | connections: streams of clients that are gone were not released |
-| `open-fds.txt` is close to "Max open files" in `limits.txt` | file descriptors |
-| `thread-dump.log` has about 200 `http-nio-8080-exec` threads waiting for the backend (`NioSocketImpl.timedRead` under `RestClient`) | request threads: the backend is slow or hung |
-| `state.txt` shows `OOMKilled=true`, or `stats.txt` shows memory at the limit | memory |
+| What the files show | Limit hit |
+|---------------------|-----------|
+| In the thread dump, `http-nio-8080-Acceptor` waits in `LimitLatch.countUpOrAwait`; `established.txt` + `close-wait.txt` ≈ 3000 | connections. Many CLOSE-WAIT means streams of clients that are gone were not released; mostly ESTABLISHED means real load |
+| `open-fds.txt` is close to "Max open files" in `limits.txt`; `app.log` has "Socket accept failed" / "Too many open files" | file descriptors |
+| About 200 `http-nio-8080-exec` threads wait for the backend (`NioSocketImpl.timedRead` under `RestClient`); `listen.txt` Recv-Q near 0 | request threads: the backend is slow or hung |
+| `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
+| `ExitCode=3` and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
+| `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
-The nginx error log helps too: `upstream timed out ... while connecting` means the server is not accepting connections (connection limit or file descriptors). `... while reading response header` means it accepted the connection but did not answer (request threads).
+The nginx error log helps too.
+- `upstream timed out ... while connecting` means the server is not accepting connections (connection limit or file descriptors).
+- `... while reading response header` means it accepted the connection but did not answer (request threads).
+- Caveat: if nginx reaches the app through the published port on `127.0.0.1`, Docker's userland proxy accepts the connection first. Then a full accept queue also shows as `reading response header`.
 
 ## Notes
 
