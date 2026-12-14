@@ -2,6 +2,7 @@ package io.jmix.ai.mcpdocs.unit;
 
 import io.jmix.ai.mcpdocs.api.JmixDocsTool;
 import io.jmix.ai.mcpdocs.service.JmixContentSearchService;
+import io.jmix.ai.mcpdocs.service.RateLimitService;
 import io.jmix.ai.mcpdocs.service.TokenBudgetService;
 import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +31,9 @@ class TokenBudgetServiceTest {
 
     @Autowired
     private TokenBudgetService tokenBudgetService;
+
+    @Autowired
+    private RateLimitService rateLimitService;
 
     @Autowired
     private JmixDocsTool jmixDocsTool;
@@ -140,6 +144,20 @@ class TokenBudgetServiceTest {
     }
 
     @Test
+    void testRateLimitRejectionSaysWhichLimitAndWhenToRetry() {
+        // the test profile allows 3 requests per 5 seconds per client
+        for (int i = 0; i < 3; i++) {
+            assertThat(rateLimitService.tryConsumeForIp("unknown")).isTrue();
+        }
+
+        McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
+
+        assertThat(result.isError()).isTrue();
+        McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
+        assertThat(textContent.text()).matches("Rate limit exceeded \\(per-client limit\\)\\. Retry after [1-5]s");
+    }
+
+    @Test
     void testDirectToolCallWhenGlobalBudgetExhausted() {
         tokenBudgetService.tryConsumeGlobal(500);
 
@@ -147,8 +165,7 @@ class TokenBudgetServiceTest {
 
         assertThat(result.isError()).isTrue();
         McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent.text()).contains("Token budget exceeded")
-                .contains("Global token budget exceeded");
+        assertThat(textContent.text()).startsWith("Global token budget exceeded. Remaining: ");
     }
 
     @Test
@@ -160,8 +177,7 @@ class TokenBudgetServiceTest {
 
         assertThat(result.isError()).isTrue();
         McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent.text()).contains("Token budget exceeded")
-                .contains("Token budget exceeded for IP");
+        assertThat(textContent.text()).startsWith("Token budget exceeded for IP unknown. Remaining: ");
     }
 
     @Test
@@ -175,8 +191,7 @@ class TokenBudgetServiceTest {
 
         assertThat(result.isError()).isTrue();
         McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent.text()).contains("Token budget exceeded")
-                .contains("Global token budget exceeded");
+        assertThat(textContent.text()).startsWith("Global token budget exceeded. Remaining: ");
     }
 
     @Test
@@ -190,8 +205,7 @@ class TokenBudgetServiceTest {
 
         assertThat(result.isError()).isTrue();
         McpSchema.TextContent textContent2 = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent2.text()).contains("Token budget exceeded")
-                .contains("Token budget exceeded for IP");
+        assertThat(textContent2.text()).startsWith("Token budget exceeded for IP unknown. Remaining: ");
     }
 
     @Test

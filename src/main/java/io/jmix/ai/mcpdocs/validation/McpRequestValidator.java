@@ -5,7 +5,7 @@ import io.jmix.ai.mcpdocs.config.RateLimitProperties;
 import io.jmix.ai.mcpdocs.service.RateLimitService;
 import io.jmix.ai.mcpdocs.service.TokenBudgetService;
 import io.jmix.ai.mcpdocs.service.TokenEstimator;
-import io.modelcontextprotocol.spec.McpSchema;
+import io.jmix.ai.mcpdocs.service.TwoLevelLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,19 +13,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.time.Duration;
 import java.util.Optional;
 
 /**
- * Unified validator for MCP requests.
- * Performs all validation checks in order:
- * 1. Rate limiting (request-based)
- * 2. Input validation (blank, length, token count)
- * 3. Token budget (global and per-IP)
- * Returns the first error encountered or empty if all validations pass.
- * Search options (jmixVersion, maxResults, tokens) are intentionally NOT
- * validated here: the backend owns that contract, and its rejection is
- * proxied to the MCP client as a readable error.
- * Designed for low coupling - can be used standalone or integrated with telemetry.
+ * Decides whether a tool call may run, in this order:
+ * <ol>
+ *   <li>the request limits, so that invalid requests cannot be sent without limit either;</li>
+ *   <li>the input: not blank, not too long, not too many estimated tokens;</li>
+ *   <li>the token budgets.</li>
+ * </ol>
+ * The limits and budgets are charged when they admit the call. Search options (jmixVersion, maxResults, tokens) are
+ * not checked here: the backend owns that contract, and its rejection reaches the client as a readable error.
  */
 @Service
 public class McpRequestValidator {
@@ -33,149 +32,77 @@ public class McpRequestValidator {
     private static final Logger logger = LoggerFactory.getLogger(McpRequestValidator.class);
 
     private final RateLimitService rateLimitService;
-    private final TokenEstimator tokenEstimator;
     private final TokenBudgetService tokenBudgetService;
     private final RateLimitProperties rateLimitProperties;
 
     public McpRequestValidator(RateLimitService rateLimitService,
-                               TokenEstimator tokenEstimator,
                                TokenBudgetService tokenBudgetService,
                                RateLimitProperties rateLimitProperties) {
         this.rateLimitService = rateLimitService;
-        this.tokenEstimator = tokenEstimator;
         this.tokenBudgetService = tokenBudgetService;
         this.rateLimitProperties = rateLimitProperties;
     }
 
     /**
-     * Validates MCP request and consumes resources if validation passes.
+     * Charges the call to the limits and budgets if it may run.
      *
-     * @param queryText query to validate
-     * @return Optional containing McpError if validation failed, empty if passed
+     * @return the message for the client if the call is rejected, empty if it may run
      */
-    public Optional<McpError> validateAll(String queryText) {
-        String ipAddress = getClientIp();
+    public Optional<String> admit(String queryText) {
+        String ip = getClientIp();
 
-        // 1. Check rate limits first (invalid requests count too, so they cannot be sent without limit)
-        Optional<McpError> rateLimitError = checkRateLimits(ipAddress);
-        if (rateLimitError.isPresent()) {
-            return rateLimitError;
+        Optional<TwoLevelLimiter.Rejection> rateLimited = rateLimitService.tryConsume(ip);
+        if (rateLimited.isPresent()) {
+            TwoLevelLimiter.Rejection rejection = rateLimited.get();
+            return reject(ip, String.format("Rate limit exceeded (%s limit). Retry after %ds",
+                    rejection.scope() == TwoLevelLimiter.Scope.IP ? "per-client" : "global",
+                    roundUpToSeconds(rejection.retryAfter())));
         }
 
-        // 2. Validate input
-        Optional<McpError> inputError = validateInput(queryText);
-        if (inputError.isPresent()) {
-            return inputError;
+        Optional<String> invalid = checkInput(queryText);
+        if (invalid.isPresent()) {
+            return reject(ip, invalid.get());
         }
 
-        // 3. Check token budgets and consume if available
-        return checkAndConsumeTokenBudget(queryText, ipAddress);
-    }
-
-    /**
-     * Maps McpError to MCP-compliant error response.
-     * All errors are returned with isError=true (HTTP 200).
-     * Uses short messages to avoid truncation.
-     */
-    public McpSchema.CallToolResult toErrorResponse(McpError error) {
-        // Use short messages to prevent buffer issues
-        String errorMessage = switch (error.getType()) {
-            case VALIDATION -> error.getMessage();
-            case TOKEN_BUDGET -> error.getMessage();
-            case RATE_LIMIT -> "Rate limit exceeded. Retry after " +
-                (error.hasRetryAfter() ? error.getRetryAfterSeconds() + "s" : "later");
-        };
-
-        return McpSchema.CallToolResult.builder()
-                .addTextContent(errorMessage)
-                .isError(true)
-                .build();
-    }
-
-    /**
-     * Check request-based rate limits (global and per-IP).
-     */
-    private Optional<McpError> checkRateLimits(String ipAddress) {
-        // Per-IP first: a client over its own limit must not use up the global limit shared by everyone
-        if (!rateLimitService.tryConsumeForIp(ipAddress)) {
-            long retryAfter = rateLimitService.getIpRefillDurationSeconds();
-            logger.warn("IP rate limit exceeded for IP: {}", ipAddress);
-            return Optional.of(McpError.rateLimit("IP limit", retryAfter));
+        int tokens = TokenEstimator.estimateTokens(queryText);
+        Optional<TwoLevelLimiter.Rejection> overBudget = tokenBudgetService.tryConsume(ip, tokens);
+        if (overBudget.isPresent()) {
+            return reject(ip, overBudget.get().scope() == TwoLevelLimiter.Scope.IP
+                    ? "Token budget exceeded for IP " + ip + ". Remaining: " + tokenBudgetService.getRemainingTokensForIp(ip)
+                    : "Global token budget exceeded. Remaining: " + tokenBudgetService.getGlobalRemainingTokens());
         }
 
-        if (!rateLimitService.tryConsumeGlobal()) {
-            rateLimitService.refundForIp(ipAddress);
-            long retryAfter = rateLimitService.getGlobalRefillDurationSeconds();
-            logger.warn("Global rate limit exceeded");
-            return Optional.of(McpError.rateLimit("Global limit", retryAfter));
-        }
-
+        logger.debug("Admitted a call from {}: {} tokens", ip, tokens);
         return Optional.empty();
     }
 
-    /**
-     * Validate input query (blank check, length, estimated tokens).
-     */
-    private Optional<McpError> validateInput(String queryText) {
-        // Check for blank queries
+    private Optional<String> checkInput(String queryText) {
         if (queryText == null || queryText.isBlank()) {
-            String errorMsg = "Validation error: Query text cannot be null or blank";
-            logger.warn(errorMsg);
-            return Optional.of(McpError.validation(errorMsg));
+            return Optional.of("Validation error: Query text cannot be null or blank");
         }
-
-        // Validate input length
         int maxLength = rateLimitProperties.getInput().getMaxQueryLength();
         if (queryText.length() > maxLength) {
-            String errorMsg = String.format("Validation error: Query text exceeds maximum length of %d characters (got %d)",
-                    maxLength, queryText.length());
-            logger.warn(errorMsg);
-            return Optional.of(McpError.validation(errorMsg));
+            return Optional.of(String.format(
+                    "Validation error: Query text exceeds maximum length of %d characters (got %d)",
+                    maxLength, queryText.length()));
         }
-
-        // Estimate and validate token count
-        int estimatedTokens = tokenEstimator.estimateInputTokens(queryText);
+        int tokens = TokenEstimator.estimateTokens(queryText);
         int maxTokens = rateLimitProperties.getInput().getMaxEstimatedInputTokens();
-        if (estimatedTokens > maxTokens) {
-            String errorMsg = String.format("Validation error: Estimated input tokens (%d) exceeds maximum of %d",
-                    estimatedTokens, maxTokens);
-            logger.warn(errorMsg);
-            return Optional.of(McpError.validation(errorMsg));
+        if (tokens > maxTokens) {
+            return Optional.of(String.format(
+                    "Validation error: Estimated input tokens (%d) exceeds maximum of %d", tokens, maxTokens));
         }
-
         return Optional.empty();
     }
 
-    /**
-     * Check token budgets and consume if available.
-     */
-    private Optional<McpError> checkAndConsumeTokenBudget(String queryText, String ipAddress) {
-        int estimatedTokens = tokenEstimator.estimateInputTokens(queryText);
+    private static Optional<String> reject(String ip, String message) {
+        logger.warn("Rejected a call from {}: {}", ip, message);
+        return Optional.of(message);
+    }
 
-        // Skip if no tokens
-        if (estimatedTokens == 0) {
-            logger.debug("Skipping token budget check for zero-token query");
-            return Optional.empty();
-        }
-
-        // Per-IP first, for the same reason as the request limits
-        if (!tokenBudgetService.tryConsumeForIp(ipAddress, estimatedTokens)) {
-            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getRemainingTokensForIp(ipAddress);
-            String errorMsg = String.format("Token budget exceeded: Token budget exceeded for IP %s. Remaining: %s", ipAddress, remaining);
-            logger.warn(errorMsg);
-            return Optional.of(McpError.tokenBudget(errorMsg));
-        }
-
-        if (!tokenBudgetService.tryConsumeGlobal(estimatedTokens)) {
-            tokenBudgetService.refundForIp(ipAddress, estimatedTokens);
-            TokenBudgetService.TokenQuota remaining = tokenBudgetService.getGlobalRemainingTokens();
-            String errorMsg = String.format("Token budget exceeded: Global token budget exceeded. Remaining: %s", remaining);
-            logger.warn(errorMsg);
-            return Optional.of(McpError.tokenBudget(errorMsg));
-        }
-
-        logger.debug("All validations passed. IP: {}, Tokens: {}", ipAddress, estimatedTokens);
-        return Optional.empty();
+    /** At least a second: "retry after 0s" would invite an immediate retry that fails again. */
+    private static long roundUpToSeconds(Duration wait) {
+        return Math.max(1, (wait.toNanos() + 999_999_999L) / 1_000_000_000L);
     }
 
     /**

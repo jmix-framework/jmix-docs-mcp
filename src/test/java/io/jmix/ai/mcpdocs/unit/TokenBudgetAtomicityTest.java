@@ -2,8 +2,10 @@ package io.jmix.ai.mcpdocs.unit;
 
 import io.jmix.ai.mcpdocs.config.RateLimitProperties;
 import io.jmix.ai.mcpdocs.service.TokenBudgetService;
+import io.jmix.ai.mcpdocs.service.TwoLevelLimiter;
 import org.junit.jupiter.api.Test;
 
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,15 +67,26 @@ class TokenBudgetAtomicityTest {
     }
 
     @Test
-    void refundGivesTheTokensBack() {
-        assertThat(service.tryConsumeForIp("10.0.0.2", 300)).isTrue();
+    void globalRejectionGivesTheClientItsTokensBack() {
+        assertThat(service.tryConsumeGlobal(450)).isTrue();
 
-        service.refundForIp("10.0.0.2", 300);
+        Optional<TwoLevelLimiter.Rejection> rejection = service.tryConsume("10.0.0.2", 100);
 
+        assertThat(rejection).map(TwoLevelLimiter.Rejection::scope).contains(TwoLevelLimiter.Scope.GLOBAL);
         TokenBudgetService.TokenQuota quota = service.getRemainingTokensForIp("10.0.0.2");
         assertThat(quota.perMinute()).isEqualTo(1_000_000);
         assertThat(quota.perHour()).isEqualTo(1_000_000);
         assertThat(quota.perDay()).isEqualTo(500);
+    }
+
+    @Test
+    void clientRejectionLeavesTheSharedBudgetAlone() {
+        assertThat(service.tryConsumeForIp("10.0.0.3", 450)).isTrue();
+
+        Optional<TwoLevelLimiter.Rejection> rejection = service.tryConsume("10.0.0.3", 100);
+
+        assertThat(rejection).map(TwoLevelLimiter.Rejection::scope).contains(TwoLevelLimiter.Scope.IP);
+        assertThat(service.getGlobalRemainingTokens().perDay()).isEqualTo(500);
     }
 
     private static RateLimitProperties properties(int perMinute, int perHour, int perDay) {

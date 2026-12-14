@@ -1,7 +1,5 @@
 package io.jmix.ai.mcpdocs.service;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.BucketState;
@@ -11,10 +9,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.Optional;
 
 /**
- * Budgets of estimated query tokens (see {@link TokenEstimator}), per client IP and global, each over three
- * windows: a minute against bursts, an hour and a day against sustained use.
+ * Budgets of estimated query tokens (see {@link TokenEstimator}), per client IP and for all clients together (see
+ * {@link TwoLevelLimiter}), each over three windows: a minute against bursts, an hour and a day against sustained
+ * use.
  * <p>
  * Each budget is one Bucket4j bucket with three limits, so a query is charged against all windows atomically:
  * either every window has room and all are charged, or none is.
@@ -30,64 +30,48 @@ public class TokenBudgetService {
     private static final int DAY = 2;
 
     private final RateLimitProperties properties;
-    private final Cache<String, Bucket> ipBuckets;
-    private final Bucket globalBucket;
+    private final TwoLevelLimiter limiter;
 
     public TokenBudgetService(RateLimitProperties properties) {
         this.properties = properties;
-        this.ipBuckets = Caffeine.newBuilder()
-                .maximumSize(properties.getCache().getMaxSize())
-                .expireAfterAccess(properties.getCache().getExpireDuration())
-                .build();
+        RateLimitProperties.TokenLimit.IpTokenLimit ip = properties.getTokens().getIp();
         RateLimitProperties.TokenLimit.GlobalTokenLimit global = properties.getTokens().getGlobal();
-        this.globalBucket = createBucket(global.getPerMinute(), global.getPerHour(), global.getPerDay());
-
-        logger.info("TokenBudgetService initialized with global limits: {}/min, {}/hour, {}/day",
+        this.limiter = new TwoLevelLimiter(
+                () -> bucket(ip.getPerMinute(), ip.getPerHour(), ip.getPerDay()),
+                bucket(global.getPerMinute(), global.getPerHour(), global.getPerDay()),
+                properties.getCache());
+        logger.info("Token budgets: {}/min, {}/hour, {}/day per IP; {}/min, {}/hour, {}/day in all",
+                ip.getPerMinute(), ip.getPerHour(), ip.getPerDay(),
                 global.getPerMinute(), global.getPerHour(), global.getPerDay());
     }
 
-    /**
-     * Charges the tokens to the global budget.
-     *
-     * @return true if every window had room and was charged, false if nothing was charged
-     */
+    /** Charges the tokens to the client's budget and to the shared one, or to neither. */
+    public Optional<TwoLevelLimiter.Rejection> tryConsume(String ip, int tokens) {
+        return limiter.tryConsume(ip, tokens);
+    }
+
+    /** Charges the tokens to the shared budget only. */
     public boolean tryConsumeGlobal(int tokens) {
-        return globalBucket.tryConsume(tokens);
+        return limiter.globalBucket().tryConsume(tokens);
     }
 
-    /**
-     * Charges the tokens to the budget of one IP address.
-     *
-     * @return true if every window had room and was charged, false if nothing was charged
-     */
-    public boolean tryConsumeForIp(String ipAddress, int tokens) {
-        return ipBuckets.get(ipAddress, ip -> createIpBucket()).tryConsume(tokens);
+    /** Charges the tokens to the client's budget only. */
+    public boolean tryConsumeForIp(String ip, int tokens) {
+        return limiter.ipBucket(ip).tryConsume(tokens);
     }
 
-    /**
-     * Gives back tokens that {@link #tryConsumeForIp} charged, when the query is rejected by the global budget
-     * afterwards. Each window is refilled by the same amount, but never above its capacity. Under concurrent
-     * queries of the same IP at the limit, this can be off by the refunded tokens; that is accepted for an abuse
-     * limit.
-     */
-    public void refundForIp(String ipAddress, int tokens) {
-        Bucket bucket = ipBuckets.getIfPresent(ipAddress);
-        if (bucket != null) {
-            bucket.addTokens(tokens);
-        }
-    }
-
-    public TokenQuota getRemainingTokensForIp(String ipAddress) {
-        Bucket bucket = ipBuckets.getIfPresent(ipAddress);
+    /** What the client has left; the full budget for a client not seen recently. */
+    public TokenQuota getRemainingTokensForIp(String ip) {
+        Bucket bucket = limiter.ipBucketIfPresent(ip);
         if (bucket == null) {
-            RateLimitProperties.TokenLimit.IpTokenLimit ip = properties.getTokens().getIp();
-            return new TokenQuota(ip.getPerMinute(), ip.getPerHour(), ip.getPerDay());
+            RateLimitProperties.TokenLimit.IpTokenLimit limit = properties.getTokens().getIp();
+            return new TokenQuota(limit.getPerMinute(), limit.getPerHour(), limit.getPerDay());
         }
         return remaining(bucket);
     }
 
     public TokenQuota getGlobalRemainingTokens() {
-        return remaining(globalBucket);
+        return remaining(limiter.globalBucket());
     }
 
     private static TokenQuota remaining(Bucket bucket) {
@@ -96,12 +80,7 @@ public class TokenBudgetService {
         return new TokenQuota(state.getCurrentSize(MINUTE), state.getCurrentSize(HOUR), state.getCurrentSize(DAY));
     }
 
-    private Bucket createIpBucket() {
-        RateLimitProperties.TokenLimit.IpTokenLimit ip = properties.getTokens().getIp();
-        return createBucket(ip.getPerMinute(), ip.getPerHour(), ip.getPerDay());
-    }
-
-    private static Bucket createBucket(int perMinute, int perHour, int perDay) {
+    private static Bucket bucket(int perMinute, int perHour, int perDay) {
         return Bucket.builder()
                 .addLimit(window(perMinute, Duration.ofMinutes(1)))
                 .addLimit(window(perHour, Duration.ofHours(1)))

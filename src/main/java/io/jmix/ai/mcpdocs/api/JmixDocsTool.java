@@ -3,7 +3,6 @@ package io.jmix.ai.mcpdocs.api;
 import io.jmix.ai.mcpdocs.service.JmixContentSearchService;
 import io.jmix.ai.mcpdocs.service.McpToolTelemetry;
 import io.jmix.ai.mcpdocs.service.SearchOptions;
-import io.jmix.ai.mcpdocs.validation.McpError;
 import io.jmix.ai.mcpdocs.validation.McpRequestValidator;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -52,11 +51,9 @@ public class JmixDocsTool {
     ) {
         SearchOptions options = new SearchOptions(jmixVersion, maxResults, tokens);
 
-        // Validate request (rate limits + input validation + token budget);
-        // search options are validated by the backend, its rejection is proxied as a readable error
-        Optional<McpError> validationError = requestValidator.validateAll(queryText);
-        if (validationError.isPresent()) {
-            return requestValidator.toErrorResponse(validationError.get());
+        Optional<String> rejection = requestValidator.admit(queryText);
+        if (rejection.isPresent()) {
+            return McpSchema.CallToolResult.builder().addTextContent(rejection.get()).isError(true).build();
         }
 
         // Execute search with telemetry
