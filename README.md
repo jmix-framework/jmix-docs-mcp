@@ -222,6 +222,26 @@ From the moment the server stops answering to the restart takes about 1.5 to 3 m
 
 **What it cannot handle.** A JVM so wedged that its own threads stop running cannot restart itself. Catching that needs a probe from outside, for example through nginx (#20).
 
+## Reverse proxy (nginx)
+
+Production traffic for `docs-mcp.jmix.io` goes through nginx. Its configuration is maintained outside this repository. [`deploy/nginx/docs-mcp.jmix.io.conf`](deploy/nginx/docs-mcp.jmix.io.conf) is the reference it should match:
+
+| Setting | Why |
+|---------|-----|
+| `proxy_set_header X-Forwarded-For $remote_addr;` | The rate limiter takes the **first** `X-Forwarded-For` entry as the client IP. The common `$proxy_add_x_forwarded_for` keeps the value the client sent first, so any client could choose its own IP and bypass the per-IP limit. |
+| `proxy_buffering off; proxy_cache off; gzip off;` | SSE events and keep-alive pings must pass through as they arrive. |
+| `proxy_read_timeout 120s;` (also `proxy_send_timeout`) | Above the 30s keep-alive interval, and above the ~70s a tool call can take (backend connect 10s + read 60s). |
+| `proxy_connect_timeout 5s;` | When the app stops accepting connections (#12), clients get a quick 504 `while connecting`. |
+| `proxy_http_version 1.1; proxy_set_header Connection "";` with `keepalive` in the upstream | Upstream keep-alive for the short POST requests. |
+| `worker_connections 8192;` and `worker_rlimit_nofile 16384;` | Every open SSE stream holds two nginx connections (client and upstream). The default of 512 or 1024 per worker would run out long before the app's 3000. |
+| Upstream `jmix-mcp-docs:8080` on the Docker network, if possible | Via `127.0.0.1:8080`, Docker's userland proxy accepts connections itself and hides a full accept queue. |
+
+Only port 8080 is proxied. The management port 8090 (metrics) must never be. `/livez` and `/actuator/health` are available through the proxy for external uptime monitors.
+
+The watchdog cannot restart a JVM that is completely frozen. An external monitor on `https://docs-mcp.jmix.io/livez` covers that case.
+
+Since #13, healthy SSE streams stay open as long as their clients do, because the keep-alive pings stop nginx's read timeout from cutting them. Expect more long-lived connections than before. `tomcat_connections_current_connections` shows them (see "Monitoring").
+
 ## Incident runbook
 
 When the server stops answering (504 from nginx, failing health checks), the watchdog restarts it within a few minutes and logs a thread dump first (see "Self-healing"). Collect this either way. If the server is still hung, do it **before restarting**. After a watchdog restart, it shows why the server hung.
@@ -249,7 +269,7 @@ fi
 docker logs --since 2h $C > $OUT/app.log 2>&1
 ```
 
-Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the container was still running. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
+Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the container was still running. After an automatic restart, `ExitCode` in `state.txt` belongs to the new, running container and is 0. The exit code of the run that ended is in the `die` events in `events.txt`. Then restart (`docker restart jmix-mcp-docs`) and read what was collected:
 
 | What the files show | Limit hit |
 |---------------------|-----------|
@@ -257,8 +277,8 @@ Check that `app.log` contains `Full thread dump` (from `kill -QUIT`) if the cont
 | `open-fds.txt` is close to "Max open files" in `limits.txt`; `app.log` has "Socket accept failed" / "Too many open files" | file descriptors |
 | About 200 `http-nio-8080-exec` threads wait for the backend (`NioSocketImpl.timedRead` under `RestClient`); `listen.txt` Recv-Q near 0 | request threads: the backend is slow or hung |
 | `events.txt` has `oom`, `kernel-oom.txt` names java, or `state.txt` shows `OOMKilled=true` | container memory |
-| `ExitCode=3` and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
-| `ExitCode=2` and `app.log` has "Watchdog: 3 consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
+| `events.txt` has `die` with `exitCode=3`, and `app.log` has "Terminating due to java.lang.OutOfMemoryError" | Java heap |
+| `events.txt` has `die` with `exitCode=2`, and `app.log` has "Watchdog: 3 consecutive probe failures" followed by a thread dump | the server stopped answering and the watchdog restarted it. Read that thread dump with the rows above (Acceptor, `exec` threads) |
 | `listen.txt` Recv-Q at its Send-Q, but none of the rows above | unknown: attach the whole directory to the issue |
 
 The nginx error log helps too.
