@@ -51,13 +51,14 @@ public class SseCompatibilityConfig {
             McpServerProperties serverProperties,
             ObjectProvider<List<McpServerFeatures.SyncToolSpecification>> toolSpecs
     ) {
-        logger.info("Registering SSE compatibility transport: sseEndpoint={}, messageEndpoint={}",
-                sseProps.getSseEndpoint(), sseProps.getMessageEndpoint());
+        logger.info("Registering SSE compatibility transport: sseEndpoint={}, messageEndpoint={}, keepAliveInterval={}",
+                sseProps.getSseEndpoint(), sseProps.getMessageEndpoint(), sseProps.getKeepAliveInterval());
 
         WebMvcSseServerTransportProvider sseTransport = WebMvcSseServerTransportProvider.builder()
                 .objectMapper(objectMapper.getIfAvailable(ObjectMapper::new))
                 .sseEndpoint(sseProps.getSseEndpoint())
                 .messageEndpoint(sseProps.getMessageEndpoint())
+                .keepAliveInterval(sseProps.getKeepAliveInterval())
                 .build();
 
         var spec = McpServer.sync(sseTransport)
