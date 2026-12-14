@@ -1,5 +1,7 @@
 package io.jmix.ai.mcpdocs.e2e;
 
+import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
+import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
 import io.jmix.ai.mcpdocs.admission.LimitRejection;
 import io.jmix.ai.mcpdocs.util.OtherClients;
 import io.jmix.ai.mcpdocs.admission.RequestLimits;
@@ -10,6 +12,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -131,5 +135,21 @@ class RateLimitE2ETest extends BaseE2ETest {
 
         assertThat(result.hitRateLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
+    }
+
+    @Test
+    void legacySseCallsAreChargedToTheClientIp() throws Exception {
+        // The test clients connect from 127.0.0.1: use up its requests
+        for (int i = 0; i < 3; i++) {
+            assertThat(requestLimits.tryConsume("127.0.0.1")).isEmpty();
+        }
+
+        try (McpSseTestClient client = newSseTestClient()) {
+            client.connect();
+            McpResponse.ToolCallResponse response = client.callTool("search-jmix-docs", Map.of("queryText", "Jmix"));
+
+            assertThat(response.hasToolError()).as("refused: %s", response.getTextContent()).isTrue();
+            assertThat(response.getTextContent()).startsWith("Rate limit exceeded (per-client limit)");
+        }
     }
 }
