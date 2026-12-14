@@ -40,4 +40,22 @@ class RequestLimitsTest {
             assertThat(rejection.retryAfter()).isPositive().isLessThanOrEqualTo(Duration.ofHours(1));
         });
     }
+
+    @Test
+    void aClientOverItsLimitDoesNotUseUpTheSharedLimit() {
+        RateLimitProperties properties = new RateLimitProperties();
+        properties.getIp().setCapacity(1);
+        properties.getGlobal().setCapacity(3);
+        RequestLimits limits = new RequestLimits(properties);
+
+        assertThat(limits.tryConsume("10.0.0.1")).isEmpty();
+        for (int i = 0; i < 5; i++) {
+            assertThat(limits.tryConsume("10.0.0.1")).map(LimitRejection::perClient).contains(true);
+        }
+
+        // only the one accepted request reached the shared limit: two more clients still get through
+        assertThat(limits.tryConsume("10.0.0.2")).isEmpty();
+        assertThat(limits.tryConsume("10.0.0.3")).isEmpty();
+        assertThat(limits.tryConsume("10.0.0.4")).map(LimitRejection::perClient).contains(false);
+    }
 }

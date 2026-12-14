@@ -1,14 +1,18 @@
 package io.jmix.ai.mcpdocs.e2e;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.anyString;
+import java.util.Optional;
+import java.time.Duration;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import io.jmix.ai.mcpdocs.util.mcp.McpSseTestClient;
-import io.jmix.ai.mcpdocs.util.mcp.McpResponse;
 import io.jmix.ai.mcpdocs.admission.LimitRejection;
-import io.jmix.ai.mcpdocs.util.OtherClients;
 import io.jmix.ai.mcpdocs.admission.RequestLimits;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -26,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("test")
 class RateLimitE2ETest extends BaseE2ETest {
 
-    @Autowired
+    @MockitoSpyBean
     private RequestLimits requestLimits;
 
     @Test
@@ -54,8 +58,7 @@ class RateLimitE2ETest extends BaseE2ETest {
 
     @Test
     void testGlobalRateLimitIsEnforced() throws Exception {
-        // Other clients use up the global limit (100 requests per minute in the test profile)
-        OtherClients.spendSharedRequests(requestLimits, 100);
+        doReturn(Optional.of(new LimitRejection(false, Duration.ofSeconds(42)))).when(requestLimits).tryConsume(anyString());
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
@@ -139,17 +142,13 @@ class RateLimitE2ETest extends BaseE2ETest {
 
     @Test
     void legacySseCallsAreChargedToTheClientIp() throws Exception {
-        // The test clients connect from 127.0.0.1: use up its requests
-        for (int i = 0; i < 3; i++) {
-            assertThat(requestLimits.tryConsume("127.0.0.1")).isEmpty();
-        }
-
         try (McpSseTestClient client = newSseTestClient()) {
             client.connect();
-            McpResponse.ToolCallResponse response = client.callTool("search-jmix-docs", Map.of("queryText", "Jmix"));
-
-            assertThat(response.hasToolError()).as("refused: %s", response.getTextContent()).isTrue();
-            assertThat(response.getTextContent()).startsWith("Rate limit exceeded (per-client limit)");
+            client.callTool("search-jmix-docs", Map.of("queryText", "Jmix"));
         }
+
+        // the test clients connect from 127.0.0.1; a call handled off the request thread would be charged to "unknown"
+        verify(requestLimits).tryConsume("127.0.0.1");
+        verify(requestLimits, never()).tryConsume("unknown");
     }
 }

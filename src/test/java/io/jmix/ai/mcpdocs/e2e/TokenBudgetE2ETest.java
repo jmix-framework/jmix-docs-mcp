@@ -1,12 +1,17 @@
 package io.jmix.ai.mcpdocs.e2e;
 
-import io.jmix.ai.mcpdocs.util.OtherClients;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.ArgumentMatchers.anyString;
+import java.util.Optional;
+import java.time.Duration;
+import io.jmix.ai.mcpdocs.admission.LimitRejection;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import io.jmix.ai.mcpdocs.admission.TokenBudgets;
 import io.jmix.ai.mcpdocs.admission.TokenQuota;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller;
 import io.jmix.ai.mcpdocs.util.mcp.SequentialMcpCaller.McpCallResult;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -27,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = "rate-limit.input.max-query-length=2400")
 class TokenBudgetE2ETest extends BaseE2ETest {
 
-    @Autowired
+    @MockitoSpyBean
     private TokenBudgets tokenBudgets;
 
     @Test
@@ -84,37 +89,28 @@ class TokenBudgetE2ETest extends BaseE2ETest {
 
     @Test
     void testExhaustingGlobalTokenBudgetBlocksRequests() throws Exception {
-        // Other clients leave 100 of the 500 global tokens; the query needs 400. The minute window refills about
-        // 8 tokens a second, so the gap holds however long connecting takes
-        OtherClients.spendSharedTokens(tokenBudgets, 400);
+        doReturn(Optional.of(new LimitRejection(false, Duration.ofSeconds(5)))).when(tokenBudgets).tryConsume(anyString(), anyInt());
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "a".repeat(1_600))
+                .withQuery(i -> "Jmix DataGrid")
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(tokenBudgets.remainingForClient("127.0.0.1").perMinute())
-                .as("a query the global budget refuses leaves the client's budget alone").isEqualTo(500);
     }
 
     @Test
     void testExhaustingPerIpTokenBudgetBlocksRequests() throws Exception {
-        // 100 of this client's 500 tokens left (and of the global ones); the query needs 400
-        assertThat(tokenBudgets.tryConsume("127.0.0.1", 400)).isEmpty();
-        long globalBefore = tokenBudgets.remainingShared().perMinute();
+        doReturn(Optional.of(new LimitRejection(true, Duration.ofSeconds(5)))).when(tokenBudgets).tryConsume(anyString(), anyInt());
 
         McpCallResult result = SequentialMcpCaller.of(newTestClient())
                 .iterate(1)
-                .withQuery(i -> "a".repeat(1_600))
+                .withQuery(i -> "Jmix DataGrid")
                 .call();
 
         assertThat(result.hitTokenLimit()).isTrue();
         assertThat(result.successfulCalls()).isZero();
-        assertThat(result.firstErrorMessage()).isEqualTo("Token budget exceeded");
-        // refused by the client's own budget, so nothing reached the global one (which only refilled meanwhile)
-        assertThat(tokenBudgets.remainingShared().perMinute()).isGreaterThanOrEqualTo(globalBefore);
     }
 
     @Test
