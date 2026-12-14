@@ -1,7 +1,7 @@
 package io.jmix.ai.mcpdocs.util.mcp;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import io.jmix.ai.mcpdocs.util.JsonRpcRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +28,7 @@ public class McpTestClient implements AutoCloseable {
 
     private final String baseUrl;
     private final String mcpEndpoint;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
     private final HttpClient httpClient;
     private String sessionId;
 
@@ -39,7 +39,7 @@ public class McpTestClient implements AutoCloseable {
     public McpTestClient(String baseUrl, String mcpEndpoint) {
         this.baseUrl = baseUrl;
         this.mcpEndpoint = mcpEndpoint;
-        this.objectMapper = new ObjectMapper();
+        this.objectMapper = new JsonMapper();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();

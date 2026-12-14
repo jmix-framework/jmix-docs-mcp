@@ -1,6 +1,6 @@
 package io.jmix.ai.mcpdocs.util.mcp;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +28,7 @@ public class McpResponse {
             return null;
         }
         JsonNode error = root.get("error");
-        return error.has("message") ? error.get("message").asText() : error.toString();
+        return error.has("message") ? error.get("message").asString() : error.toString();
     }
 
     protected JsonNode getResult() {
@@ -82,11 +82,11 @@ public class McpResponse {
         }
 
         public String getName() {
-            return node.has("name") ? node.get("name").asText() : null;
+            return node.has("name") ? node.get("name").asString() : null;
         }
 
         public String getDescription() {
-            return node.has("description") ? node.get("description").asText() : null;
+            return node.has("description") ? node.get("description").asString() : null;
         }
 
         public boolean hasDescription() {
@@ -161,11 +161,11 @@ public class McpResponse {
         }
 
         public String getType() {
-            return node.has("type") ? node.get("type").asText() : null;
+            return node.has("type") ? node.get("type").asString() : null;
         }
 
         public String getText() {
-            return node.has("text") ? node.get("text").asText() : null;
+            return node.has("text") ? node.get("text").asString() : null;
         }
     }
 }

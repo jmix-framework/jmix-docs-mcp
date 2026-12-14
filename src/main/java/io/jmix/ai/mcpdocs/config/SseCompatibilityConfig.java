@@ -1,21 +1,23 @@
 package io.jmix.ai.mcpdocs.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
-import io.modelcontextprotocol.server.transport.WebMvcSseServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties;
+import org.springframework.ai.mcp.server.webmvc.transport.WebMvcSseServerTransportProvider;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
 
@@ -28,6 +30,8 @@ import java.util.List;
  * Creates a separate MCP server instance for SSE transport with the same tool registrations
  * as the primary Streamable HTTP server.
  */
+// The legacy SSE transport is deprecated for removal in Spring AI 2.x; it stays here for old clients.
+@SuppressWarnings("removal")
 @Configuration
 @ConditionalOnProperty(name = "mcp.server.sse-compat.enabled", havingValue = "true")
 @EnableConfigurationProperties(SseCompatProperties.class)
@@ -46,7 +50,7 @@ public class SseCompatibilityConfig {
 
     @Bean
     SseServerHolder sseServerHolder(
-            ObjectProvider<ObjectMapper> objectMapper,
+            @Qualifier("mcpServerJsonMapper") JsonMapper jsonMapper,
             SseCompatProperties sseProps,
             McpServerProperties serverProperties,
             ObjectProvider<List<McpServerFeatures.SyncToolSpecification>> toolSpecs
@@ -55,7 +59,7 @@ public class SseCompatibilityConfig {
                 sseProps.getSseEndpoint(), sseProps.getMessageEndpoint(), sseProps.getKeepAliveInterval());
 
         WebMvcSseServerTransportProvider sseTransport = WebMvcSseServerTransportProvider.builder()
-                .objectMapper(objectMapper.getIfAvailable(ObjectMapper::new))
+                .jsonMapper(new JacksonMcpJsonMapper(jsonMapper))
                 .sseEndpoint(sseProps.getSseEndpoint())
                 .messageEndpoint(sseProps.getMessageEndpoint())
                 .keepAliveInterval(sseProps.getKeepAliveInterval())
@@ -70,7 +74,13 @@ public class SseCompatibilityConfig {
                         .tools(true)
                         .build());
 
-        toolSpecs.ifAvailable(spec::tools);
+        // Several beans may contribute tool lists (annotated @McpTool methods, ToolCallback beans):
+        // merge them the same way the auto-configured Streamable HTTP server does.
+        List<McpServerFeatures.SyncToolSpecification> tools = toolSpecs.stream().flatMap(List::stream).toList();
+        if (!tools.isEmpty()) {
+            spec.tools(tools);
+        }
+        logger.info("SSE compatibility MCP server tools: {}", tools.size());
 
         McpSyncServer server = spec.build();
         logger.info("SSE compatibility MCP server started");

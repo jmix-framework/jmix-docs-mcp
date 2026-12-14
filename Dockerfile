@@ -1,4 +1,4 @@
-FROM gradle:8.14-jdk21-alpine AS builder
+FROM gradle:9.5.1-jdk21-alpine AS builder
 
 WORKDIR /app
 

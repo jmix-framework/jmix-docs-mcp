@@ -1,7 +1,7 @@
 package io.jmix.ai.mcpdocs.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import io.jmix.ai.mcpdocs.util.TimedExecutor;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
@@ -18,10 +18,10 @@ import static org.apache.commons.lang3.StringUtils.abbreviate;
 @Component
 public class McpToolTelemetry {
 
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
-    public McpToolTelemetry(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    public McpToolTelemetry(JsonMapper jsonMapper) {
+        this.jsonMapper = jsonMapper;
     }
 
     public McpSchema.CallToolResult executeWithTelemetry(ToolExecutionContext context, Supplier<String> operation) {
@@ -83,9 +83,9 @@ public class McpToolTelemetry {
         }
 
         try {
-            String json = objectMapper.writeValueAsString(abbreviatedParams);
+            String json = jsonMapper.writeValueAsString(abbreviatedParams);
             return abbreviate(json, 200);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return formatAsSimpleString(abbreviatedParams);
         }
     }

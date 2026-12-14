@@ -1,13 +1,13 @@
 package io.jmix.ai.mcpdocs.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,7 +15,7 @@ import java.util.Map;
 @Service
 public class JmixContentSearchService {
 
-    private static final ObjectMapper ERROR_BODY_MAPPER = new ObjectMapper();
+    private static final JsonMapper ERROR_BODY_MAPPER = JsonMapper.builder().build();
 
     private final RestClient restClient;
 
@@ -82,8 +82,8 @@ public class JmixContentSearchService {
             JsonNode json = ERROR_BODY_MAPPER.readTree(body);
             for (String field : new String[]{"detail", "message"}) {
                 JsonNode value = json.get(field);
-                if (value != null && value.isTextual() && !value.asText().isBlank()) {
-                    return value.asText();
+                if (value != null && value.isString() && !value.asString().isBlank()) {
+                    return value.asString();
                 }
             }
         } catch (Exception notJson) {
