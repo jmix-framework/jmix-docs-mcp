@@ -1,9 +1,5 @@
-package io.jmix.ai.mcpdocs.unit;
+package io.jmix.ai.mcpdocs.admission;
 
-import io.jmix.ai.mcpdocs.admission.RateLimitProperties;
-import io.jmix.ai.mcpdocs.admission.TokenBudgets;
-import io.jmix.ai.mcpdocs.admission.TokenQuota;
-import io.jmix.ai.mcpdocs.admission.LimitRejection;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
