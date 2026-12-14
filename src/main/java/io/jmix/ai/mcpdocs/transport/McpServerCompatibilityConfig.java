@@ -34,17 +34,14 @@ public class McpServerCompatibilityConfig {
      * MCP SDK 2.x validates tool arguments against the input JSON schema before the tool runs.
      * SDK 0.12.1 did not, and argument binding coerced compatible values, e.g. {@code "maxResults": "5"}.
      * LLM clients send such values regularly, so validation stays off; the tool validates its own input.
-     * Applied to the auto-configured Streamable HTTP server here, and to the legacy SSE server by
-     * {@link SseCompatibilityConfig}.
+     * Applied to the auto-configured Streamable HTTP server and, by {@link SseCompatibilityConfig}, to the legacy SSE
+     * server.
      */
     @Bean
     McpServerCustomizer<McpServer.SyncSpecification<?>> lenientToolInputsCustomizer() {
-        return McpServerCompatibilityConfig::lenientToolInputs;
+        return spec -> spec.validateToolInputs(false);
     }
 
-    static void lenientToolInputs(McpServer.SyncSpecification<?> spec) {
-        spec.validateToolInputs(false);
-    }
 
     /**
      * Streamable HTTP sessions are removed only on {@code DELETE /mcp}, which many clients never send.

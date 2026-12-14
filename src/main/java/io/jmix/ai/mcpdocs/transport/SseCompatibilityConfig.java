@@ -7,6 +7,7 @@ import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.mcp.customizer.McpServerCustomizer;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties;
 import org.springframework.ai.mcp.server.webmvc.transport.WebMvcSseServerTransportProvider;
 import org.springframework.beans.factory.ObjectProvider;
@@ -61,7 +62,8 @@ public class SseCompatibilityConfig {
             @Qualifier("mcpServerJsonMapper") JsonMapper jsonMapper,
             SseCompatProperties sseProps,
             McpServerProperties serverProperties,
-            ObjectProvider<List<McpServerFeatures.SyncToolSpecification>> toolSpecs
+            ObjectProvider<List<McpServerFeatures.SyncToolSpecification>> toolSpecs,
+            ObjectProvider<McpServerCustomizer<McpServer.SyncSpecification<?>>> customizers
     ) {
         logger.info("Registering SSE compatibility transport: sseEndpoint={}, messageEndpoint={}, keepAliveInterval={}",
                 sseProps.getSseEndpoint(), sseProps.getMessageEndpoint(), sseProps.getKeepAliveInterval());
@@ -81,7 +83,9 @@ public class SseCompatibilityConfig {
                 .capabilities(McpSchema.ServerCapabilities.builder()
                         .tools(true)
                         .build());
-        McpServerCompatibilityConfig.lenientToolInputs(spec);
+        // The same customizers as the auto-configured Streamable HTTP server: Spring AI's immediate execution, which
+        // runs a tool call on the request thread (so that the client's address is known), and lenient tool inputs
+        customizers.orderedStream().forEach(customizer -> customizer.customize(spec));
 
         // Several beans may contribute tool lists (annotated @McpTool methods, ToolCallback beans):
         // merge them the same way the auto-configured Streamable HTTP server does.
