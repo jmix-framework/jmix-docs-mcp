@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
+import io.github.bucket4j.BucketState;
 import io.jmix.ai.mcpdocs.config.RateLimitProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,161 +13,108 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 
 /**
- * Token-based rate limiting service.
- * Tracks AI token consumption (embeddings) to prevent abuse and protect budget.
- * Uses multiple time windows:
- * - Per minute: Fast protection against bursts
- * - Per hour: Medium-term budget control
- * - Per day: Long-term budget protection
- * Based on embedding costs: text-embedding-3-small @ $0.02/1M tokens
- * - Typical query: ~100 input tokens
- * - Real cost: ~$0.000002 per request
- * - 100k requests/day ≈ $0.20/day
+ * Budgets of estimated query tokens (see {@link TokenEstimator}), per client IP and global, each over three
+ * windows: a minute against bursts, an hour and a day against sustained use.
+ * <p>
+ * Each budget is one Bucket4j bucket with three limits, so a query is charged against all windows atomically:
+ * either every window has room and all are charged, or none is.
  */
 @Service
 public class TokenBudgetService {
 
     private static final Logger logger = LoggerFactory.getLogger(TokenBudgetService.class);
 
+    /** Window order inside every bucket: index 0, 1, 2 for {@link BucketState#getCurrentSize(int)}. */
+    private static final int MINUTE = 0;
+    private static final int HOUR = 1;
+    private static final int DAY = 2;
+
     private final RateLimitProperties properties;
-    private final Cache<String, IpTokenBuckets> ipBucketCache;
-    private final GlobalTokenBuckets globalBuckets;
+    private final Cache<String, Bucket> ipBuckets;
+    private final Bucket globalBucket;
 
     public TokenBudgetService(RateLimitProperties properties) {
         this.properties = properties;
-
-        this.ipBucketCache = Caffeine.newBuilder()
+        this.ipBuckets = Caffeine.newBuilder()
                 .maximumSize(properties.getCache().getMaxSize())
                 .expireAfterAccess(properties.getCache().getExpireDuration())
                 .build();
-
-        this.globalBuckets = createGlobalBuckets();
+        RateLimitProperties.TokenLimit.GlobalTokenLimit global = properties.getTokens().getGlobal();
+        this.globalBucket = createBucket(global.getPerMinute(), global.getPerHour(), global.getPerDay());
 
         logger.info("TokenBudgetService initialized with global limits: {}/min, {}/hour, {}/day",
-                properties.getTokens().getGlobal().getPerMinute(),
-                properties.getTokens().getGlobal().getPerHour(),
-                properties.getTokens().getGlobal().getPerDay());
+                global.getPerMinute(), global.getPerHour(), global.getPerDay());
     }
 
     /**
-     * Try to consume tokens globally (all IPs combined).
+     * Charges the tokens to the global budget.
      *
-     * @param tokens number of tokens to consume
-     * @return true if tokens were consumed, false if limit exceeded
+     * @return true if every window had room and was charged, false if nothing was charged
      */
     public boolean tryConsumeGlobal(int tokens) {
-        // First, check if ALL buckets can accommodate (probe phase)
-        boolean perMinuteAvailable = globalBuckets.perMinute.getAvailableTokens() >= tokens;
-        boolean perHourAvailable = globalBuckets.perHour.getAvailableTokens() >= tokens;
-        boolean perDayAvailable = globalBuckets.perDay.getAvailableTokens() >= tokens;
-
-        if (!(perMinuteAvailable && perHourAvailable && perDayAvailable)) {
-            logger.warn("Global token limit exceeded. Attempted to consume {} tokens. " +
-                            "Remaining: {}/min, {}/hour, {}/day",
-                    tokens,
-                    globalBuckets.perMinute.getAvailableTokens(),
-                    globalBuckets.perHour.getAvailableTokens(),
-                    globalBuckets.perDay.getAvailableTokens());
-            return false;
-        }
-
-        // All buckets have capacity, now consume from all (consume phase)
-        globalBuckets.perMinute.tryConsume(tokens);
-        globalBuckets.perHour.tryConsume(tokens);
-        globalBuckets.perDay.tryConsume(tokens);
-
-        return true;
+        return globalBucket.tryConsume(tokens);
     }
 
     /**
-     * Try to consume tokens for a specific IP address.
+     * Charges the tokens to the budget of one IP address.
      *
-     * @param ipAddress IP address
-     * @param tokens    number of tokens to consume
-     * @return true if tokens were consumed, false if limit exceeded
+     * @return true if every window had room and was charged, false if nothing was charged
      */
     public boolean tryConsumeForIp(String ipAddress, int tokens) {
-        IpTokenBuckets buckets = ipBucketCache.get(ipAddress, this::createIpBuckets);
+        return ipBuckets.get(ipAddress, ip -> createIpBucket()).tryConsume(tokens);
+    }
 
-        // First, check if ALL buckets can accommodate (probe phase)
-        boolean perMinuteAvailable = buckets.perMinute.getAvailableTokens() >= tokens;
-        boolean perHourAvailable = buckets.perHour.getAvailableTokens() >= tokens;
-        boolean perDayAvailable = buckets.perDay.getAvailableTokens() >= tokens;
-
-        if (!(perMinuteAvailable && perHourAvailable && perDayAvailable)) {
-            logger.warn("Token limit exceeded for IP: {}. Attempted to consume {} tokens. " +
-                            "Remaining: {}/min, {}/hour, {}/day",
-                    ipAddress, tokens,
-                    buckets.perMinute.getAvailableTokens(),
-                    buckets.perHour.getAvailableTokens(),
-                    buckets.perDay.getAvailableTokens());
-            return false;
+    /**
+     * Gives back tokens that {@link #tryConsumeForIp} charged, when the query is rejected by the global budget
+     * afterwards. Each window is refilled by the same amount, but never above its capacity.
+     */
+    public void refundForIp(String ipAddress, int tokens) {
+        Bucket bucket = ipBuckets.getIfPresent(ipAddress);
+        if (bucket != null) {
+            bucket.addTokens(tokens);
         }
-
-        // All buckets have capacity, now consume from all (consume phase)
-        buckets.perMinute.tryConsume(tokens);
-        buckets.perHour.tryConsume(tokens);
-        buckets.perDay.tryConsume(tokens);
-
-        return true;
     }
 
     public TokenQuota getRemainingTokensForIp(String ipAddress) {
-        IpTokenBuckets buckets = ipBucketCache.getIfPresent(ipAddress);
-        if (buckets == null) {
-            return new TokenQuota(
-                    properties.getTokens().getIp().getPerMinute(),
-                    properties.getTokens().getIp().getPerHour(),
-                    properties.getTokens().getIp().getPerDay()
-            );
+        Bucket bucket = ipBuckets.getIfPresent(ipAddress);
+        if (bucket == null) {
+            RateLimitProperties.TokenLimit.IpTokenLimit ip = properties.getTokens().getIp();
+            return new TokenQuota(ip.getPerMinute(), ip.getPerHour(), ip.getPerDay());
         }
-
-        return new TokenQuota(
-                buckets.perMinute.getAvailableTokens(),
-                buckets.perHour.getAvailableTokens(),
-                buckets.perDay.getAvailableTokens()
-        );
+        return remaining(bucket);
     }
 
     public TokenQuota getGlobalRemainingTokens() {
-        return new TokenQuota(
-                globalBuckets.perMinute.getAvailableTokens(),
-                globalBuckets.perHour.getAvailableTokens(),
-                globalBuckets.perDay.getAvailableTokens()
-        );
+        return remaining(globalBucket);
     }
 
-    private IpTokenBuckets createIpBuckets(String ipAddress) {
-        logger.debug("Creating token buckets for IP: {}", ipAddress);
-        return new IpTokenBuckets(
-                createBucket(properties.getTokens().getIp().getPerMinute(), Duration.ofMinutes(1)),
-                createBucket(properties.getTokens().getIp().getPerHour(), Duration.ofHours(1)),
-                createBucket(properties.getTokens().getIp().getPerDay(), Duration.ofDays(1))
-        );
+    private static TokenQuota remaining(Bucket bucket) {
+        // The verbose call refills the windows first, so the state is current
+        BucketState state = bucket.asVerbose().getAvailableTokens().getState();
+        return new TokenQuota(state.getCurrentSize(MINUTE), state.getCurrentSize(HOUR), state.getCurrentSize(DAY));
     }
 
-    private GlobalTokenBuckets createGlobalBuckets() {
-        return new GlobalTokenBuckets(
-                createBucket(properties.getTokens().getGlobal().getPerMinute(), Duration.ofMinutes(1)),
-                createBucket(properties.getTokens().getGlobal().getPerHour(), Duration.ofHours(1)),
-                createBucket(properties.getTokens().getGlobal().getPerDay(), Duration.ofDays(1))
-        );
+    private Bucket createIpBucket() {
+        RateLimitProperties.TokenLimit.IpTokenLimit ip = properties.getTokens().getIp();
+        return createBucket(ip.getPerMinute(), ip.getPerHour(), ip.getPerDay());
     }
 
-    private Bucket createBucket(int capacity, Duration refillDuration) {
-        Bandwidth limit = Bandwidth.builder()
-                .capacity(capacity)
-                .refillGreedy(capacity, refillDuration)
-                .build();
-
+    private static Bucket createBucket(int perMinute, int perHour, int perDay) {
         return Bucket.builder()
-                .addLimit(limit)
+                .addLimit(window(perMinute, Duration.ofMinutes(1)))
+                .addLimit(window(perHour, Duration.ofHours(1)))
+                .addLimit(window(perDay, Duration.ofDays(1)))
                 .build();
     }
 
-    private record IpTokenBuckets(Bucket perMinute, Bucket perHour, Bucket perDay) { }
-    private record GlobalTokenBuckets(Bucket perMinute, Bucket perHour, Bucket perDay) { }
+    private static Bandwidth window(int capacity, Duration period) {
+        return Bandwidth.builder()
+                .capacity(capacity)
+                .refillGreedy(capacity, period)
+                .build();
+    }
 
+    /** Remaining tokens in each window. */
     public record TokenQuota(long perMinute, long perHour, long perDay) {
 
         public long getMinimum() {
