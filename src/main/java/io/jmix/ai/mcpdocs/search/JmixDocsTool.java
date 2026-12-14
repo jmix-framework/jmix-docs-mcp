@@ -1,6 +1,7 @@
 package io.jmix.ai.mcpdocs.search;
 
-import io.jmix.ai.mcpdocs.validation.McpRequestValidator;
+import io.jmix.ai.mcpdocs.admission.ClientIpResolver;
+import io.jmix.ai.mcpdocs.admission.SearchAdmission;
 import io.micrometer.core.instrument.Timer;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -20,12 +21,15 @@ public class JmixDocsTool {
 
     private static final String INTERNAL_ERROR_MESSAGE = "Internal error.";
 
-    private final McpRequestValidator requestValidator;
+    private final ClientIpResolver clientIp;
+    private final SearchAdmission admission;
     private final DocsBackendClient backend;
     private final SearchCallRecorder recorder;
 
-    public JmixDocsTool(McpRequestValidator requestValidator, DocsBackendClient backend, SearchCallRecorder recorder) {
-        this.requestValidator = requestValidator;
+    public JmixDocsTool(ClientIpResolver clientIp, SearchAdmission admission, DocsBackendClient backend,
+                        SearchCallRecorder recorder) {
+        this.clientIp = clientIp;
+        this.admission = admission;
         this.backend = backend;
         this.recorder = recorder;
     }
@@ -47,7 +51,7 @@ public class JmixDocsTool {
                     Omit to return the full result set.""", required = false)
             Integer tokens
     ) {
-        Optional<String> rejection = requestValidator.admit(queryText);
+        Optional<String> rejection = admission.admit(clientIp.currentClientIp(), queryText);
         if (rejection.isPresent()) {
             return error(rejection.get());
         }

@@ -1,4 +1,4 @@
-package io.jmix.ai.mcpdocs.config;
+package io.jmix.ai.mcpdocs.admission;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;

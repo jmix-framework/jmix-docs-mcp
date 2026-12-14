@@ -1,9 +1,12 @@
 package io.jmix.ai.mcpdocs.unit;
 
+import io.jmix.ai.mcpdocs.admission.LimitRejection;
+import io.jmix.ai.mcpdocs.util.OtherClients;
 import io.jmix.ai.mcpdocs.search.JmixDocsTool;
 import io.jmix.ai.mcpdocs.search.DocsBackendClient;
-import io.jmix.ai.mcpdocs.service.RateLimitService;
-import io.jmix.ai.mcpdocs.service.TokenBudgetService;
+import io.jmix.ai.mcpdocs.admission.RequestLimits;
+import io.jmix.ai.mcpdocs.admission.TokenBudgets;
+import io.jmix.ai.mcpdocs.admission.TokenQuota;
 import io.jmix.ai.mcpdocs.util.data.MockMcpResponseProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,19 +24,19 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 /**
- * Unit tests for TokenBudgetService.
+ * Unit tests for TokenBudgets.
  * Tests token consumption logic without HTTP layer.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @ActiveProfiles("test")
-class TokenBudgetServiceTest {
+class TokenBudgetsTest {
 
     @Autowired
-    private TokenBudgetService tokenBudgetService;
+    private TokenBudgets tokenBudgets;
 
     @Autowired
-    private RateLimitService rateLimitService;
+    private RequestLimits requestLimits;
 
     @Autowired
     private JmixDocsTool jmixDocsTool;
@@ -48,7 +51,7 @@ class TokenBudgetServiceTest {
 
     @Test
     void testInitialQuotaMatchesConfiguration() {
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
 
         assertThat(quota.perMinute()).isEqualTo(500);
         assertThat(quota.perHour()).isEqualTo(5000);
@@ -57,10 +60,9 @@ class TokenBudgetServiceTest {
 
     @Test
     void testConsumeTokensDecreasesQuota() {
-        boolean success = tokenBudgetService.tryConsumeGlobal(50);
-        assertThat(success).isTrue();
+        assertThat(tokenBudgets.tryConsume("10.0.0.50", 50)).isEmpty();
 
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         assertThat(quota.perMinute()).isEqualTo(450);
         assertThat(quota.perHour()).isEqualTo(4950);
         assertThat(quota.perDay()).isEqualTo(49950);
@@ -68,20 +70,19 @@ class TokenBudgetServiceTest {
 
     @Test
     void testConsumeMoreThanAvailableFails() {
-        boolean success = tokenBudgetService.tryConsumeGlobal(501);
-        assertThat(success).isFalse();
+        assertThat(tokenBudgets.tryConsume("10.0.0.51", 501)).isPresent();
 
         // Quota should remain unchanged
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         assertThat(quota.perMinute()).isEqualTo(500);
     }
 
     @Test
     void testPerIpQuotaIsIndependent() {
-        tokenBudgetService.tryConsumeForIp("192.168.1.1", 50);
+        tokenBudgets.tryConsume("192.168.1.1", 50);
 
-        TokenBudgetService.TokenQuota ip1 = tokenBudgetService.getRemainingTokensForIp("192.168.1.1");
-        TokenBudgetService.TokenQuota ip2 = tokenBudgetService.getRemainingTokensForIp("192.168.1.2");
+        TokenQuota ip1 = tokenBudgets.remainingForClient("192.168.1.1");
+        TokenQuota ip2 = tokenBudgets.remainingForClient("192.168.1.2");
 
         assertThat(ip1.perMinute()).isEqualTo(450);
         assertThat(ip2.perMinute()).isEqualTo(500);  // Untouched
@@ -89,15 +90,13 @@ class TokenBudgetServiceTest {
 
     @Test
     void testMultipleTimeWindowsEnforcedIndependently() {
-        // Exhaust per-minute limit
-        boolean firstConsumption = tokenBudgetService.tryConsumeGlobal(500);
-        assertThat(firstConsumption).isTrue();
+        // Exhaust the shared per-minute window
+        assertThat(tokenBudgets.tryConsume("10.0.0.52", 500)).isEmpty();
 
-        // Next consumption fails even though hour/day have capacity
-        boolean success = tokenBudgetService.tryConsumeGlobal(1);
-        assertThat(success).isFalse();
+        // Another client is refused by the shared budget, although the hour and the day have room
+        assertThat(tokenBudgets.tryConsume("10.0.0.53", 1)).map(LimitRejection::perClient).contains(false);
 
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         assertThat(quota.perMinute()).isZero();
         assertThat(quota.perHour()).isEqualTo(4500);
         assertThat(quota.perDay()).isEqualTo(49500);
@@ -105,12 +104,12 @@ class TokenBudgetServiceTest {
 
     @Test
     void testEmptyQueryConsumesZeroTokens() {
-        TokenBudgetService.TokenQuota beforeQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota beforeQuota = tokenBudgets.remainingShared();
 
         // Empty query estimates to 0 tokens (ceil(0/4) = 0)
         jmixDocsTool.search("", null, null, null);
 
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
 
         // Empty query should consume 0 tokens
         // Note: tryConsume(0) succeeds without consuming tokens
@@ -119,12 +118,12 @@ class TokenBudgetServiceTest {
 
     @Test
     void testSmallQueryConsumesMinimalTokens() {
-        TokenBudgetService.TokenQuota beforeQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota beforeQuota = tokenBudgets.remainingShared();
 
         // Small query (~1 token)
         jmixDocsTool.search("a", null, null, null);
 
-        TokenBudgetService.TokenQuota afterQuota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota afterQuota = tokenBudgets.remainingShared();
 
         // Should consume minimal tokens (1 token)
         long consumed = beforeQuota.perMinute() - afterQuota.perMinute();
@@ -147,7 +146,7 @@ class TokenBudgetServiceTest {
     void testRateLimitRejectionSaysWhichLimitAndWhenToRetry() {
         // the test profile allows 3 requests per 5 seconds per client
         for (int i = 0; i < 3; i++) {
-            assertThat(rateLimitService.tryConsumeForIp("unknown")).isTrue();
+            assertThat(requestLimits.tryConsume("unknown")).isEmpty();
         }
 
         McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
@@ -159,7 +158,7 @@ class TokenBudgetServiceTest {
 
     @Test
     void testDirectToolCallWhenGlobalBudgetExhausted() {
-        tokenBudgetService.tryConsumeGlobal(500);
+        OtherClients.spendSharedTokens(tokenBudgets, 500);
 
         McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
 
@@ -171,7 +170,7 @@ class TokenBudgetServiceTest {
     @Test
     void testDirectToolCallWhenIpBudgetExhausted() {
         // Exhaust IP budget for "unknown" (default IP in non-HTTP context)
-        tokenBudgetService.tryConsumeForIp("unknown", 500);
+        tokenBudgets.tryConsume("unknown", 500);
 
         McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
 
@@ -182,9 +181,9 @@ class TokenBudgetServiceTest {
 
     @Test
     void testGlobalLimitBlocksEvenWhenIpHasCapacity() {
-        tokenBudgetService.tryConsumeGlobal(500);
+        OtherClients.spendSharedTokens(tokenBudgets, 500);
 
-        TokenBudgetService.TokenQuota ipQuota = tokenBudgetService.getRemainingTokensForIp("192.168.1.1");
+        TokenQuota ipQuota = tokenBudgets.remainingForClient("192.168.1.1");
         assertThat(ipQuota.perMinute()).isEqualTo(500);
 
         McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
@@ -192,20 +191,6 @@ class TokenBudgetServiceTest {
         assertThat(result.isError()).isTrue();
         McpSchema.TextContent textContent = (McpSchema.TextContent) result.content().get(0);
         assertThat(textContent.text()).startsWith("Global token budget exceeded. Remaining: ");
-    }
-
-    @Test
-    void testIpLimitBlocksEvenWhenGlobalHasCapacity() {
-        tokenBudgetService.tryConsumeForIp("unknown", 500);
-
-        TokenBudgetService.TokenQuota globalQuota = tokenBudgetService.getGlobalRemainingTokens();
-        assertThat(globalQuota.perMinute()).isGreaterThan(0);
-
-        McpSchema.CallToolResult result = jmixDocsTool.search("test", null, null, null);
-
-        assertThat(result.isError()).isTrue();
-        McpSchema.TextContent textContent2 = (McpSchema.TextContent) result.content().get(0);
-        assertThat(textContent2.text()).startsWith("Token budget exceeded for IP unknown. Remaining: ");
     }
 
     @Test
@@ -218,7 +203,7 @@ class TokenBudgetServiceTest {
 
     @Test
     void testTokenQuotaToStringFormat() {
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         String str = quota.toString();
 
         assertThat(str).contains("500/min");
@@ -228,9 +213,9 @@ class TokenBudgetServiceTest {
 
     @Test
     void testLargeTokenConsumptionDecreasesAllWindows() {
-        tokenBudgetService.tryConsumeGlobal(200);
+        OtherClients.spendSharedTokens(tokenBudgets, 200);
 
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         assertThat(quota.perMinute()).isEqualTo(300);
         assertThat(quota.perHour()).isEqualTo(4800);
         assertThat(quota.perDay()).isEqualTo(49800);
@@ -238,20 +223,20 @@ class TokenBudgetServiceTest {
 
     @Test
     void testConsumingExactlyRemainingAmount() {
-        tokenBudgetService.tryConsumeGlobal(500);
+        OtherClients.spendSharedTokens(tokenBudgets, 500);
 
-        TokenBudgetService.TokenQuota quota = tokenBudgetService.getGlobalRemainingTokens();
+        TokenQuota quota = tokenBudgets.remainingShared();
         assertThat(quota.perMinute()).isZero();
     }
 
     @Test
     void testMultipleIpBucketsAreCachedIndependently() {
-        tokenBudgetService.tryConsumeForIp("192.168.1.1", 10);
-        tokenBudgetService.tryConsumeForIp("192.168.1.2", 20);
-        tokenBudgetService.tryConsumeForIp("192.168.1.3", 30);
+        tokenBudgets.tryConsume("192.168.1.1", 10);
+        tokenBudgets.tryConsume("192.168.1.2", 20);
+        tokenBudgets.tryConsume("192.168.1.3", 30);
 
-        assertThat(tokenBudgetService.getRemainingTokensForIp("192.168.1.1").perMinute()).isEqualTo(490);
-        assertThat(tokenBudgetService.getRemainingTokensForIp("192.168.1.2").perMinute()).isEqualTo(480);
-        assertThat(tokenBudgetService.getRemainingTokensForIp("192.168.1.3").perMinute()).isEqualTo(470);
+        assertThat(tokenBudgets.remainingForClient("192.168.1.1").perMinute()).isEqualTo(490);
+        assertThat(tokenBudgets.remainingForClient("192.168.1.2").perMinute()).isEqualTo(480);
+        assertThat(tokenBudgets.remainingForClient("192.168.1.3").perMinute()).isEqualTo(470);
     }
 }
